@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>How PerfLens scores</title>
+    <style>
+      :root { color-scheme: light dark; --bg:#131210; --fg:#ECE7DF; --mut:#A8A093; --line:#322D26; --accent:#E3A54A; --card:#1B1917; }
+      @media (prefers-color-scheme: light) { :root { --bg:#F5F3EE; --fg:#23201A; --mut:#6A6459; --line:#E4DED2; --accent:#B7791F; --card:#fff; } }
+      * { box-sizing:border-box; }
+      body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,-apple-system,sans-serif; line-height:1.6; }
+      main { max-width:64ch; margin:0 auto; padding:48px 24px 80px; }
+      h1 { font-size:26px; letter-spacing:-.01em; margin:0 0 6px; }
+      .sub { color:var(--mut); margin:0 0 32px; }
+      h2 { font-size:16px; margin:34px 0 10px; }
+      p, li { color:var(--fg); font-size:14.5px; }
+      code, .mono { font-family:ui-monospace,"SF Mono",Menlo,monospace; }
+      table { width:100%; border-collapse:collapse; margin:14px 0; font-size:13.5px; }
+      th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
+      th { font-family:ui-monospace,monospace; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); }
+      td.num { text-align:right; font-family:ui-monospace,monospace; }
+      .callout { background:var(--card); border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:8px; padding:14px 16px; margin:20px 0; font-size:13.5px; }
+      a { color:var(--accent); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>How PerfLens scores a page</h1>
+      <p class="sub">A real-session measurement, not a lab audit.</p>
+
+      <div class="callout">
+        <b>PerfLens is not Lighthouse.</b> It measures the page as it behaves right now on
+        <em>your</em> device, network, and cache state — not a simulated median mobile user.
+        The same page can legitimately score differently in each tool. That's why every score
+        carries a run-context chip.
+      </div>
+
+      <h2>The Performance score</h2>
+      <p>The 0–100 Performance score is a weighted blend of five Web Vitals. Each metric scores
+        100 at or below its "good" threshold, 0 at or above its "poor" threshold, and in between
+        it interpolates <b>in log space</b> — the position within the band is measured on
+        <span class="mono">ln(value)</span>, because these metrics are distributed
+        log-normally — then eased with an exponent of 1.5 so scores fall off gently near "good"
+        and steeply near "poor".</p>
+      <div class="callout mono" style="font-size:12.5px">
+        t = (ln(value) − ln(good)) / (ln(poor) − ln(good))<br />
+        metric score = (1 − t<sup>1.5</sup>) × 100
+      </div>
+      <table>
+        <thead><tr><th>Metric</th><th>Weight</th><th>Good (100)</th><th>Poor (0)</th></tr></thead>
+        <tbody>
+          <tr><td>LCP</td><td class="num">30%</td><td class="num">≤ 2.5s</td><td class="num">&gt; 4.0s</td></tr>
+          <tr><td>INP</td><td class="num">25%</td><td class="num">≤ 200ms</td><td class="num">&gt; 500ms</td></tr>
+          <tr><td>CLS</td><td class="num">20%</td><td class="num">≤ 0.10</td><td class="num">&gt; 0.25</td></tr>
+          <tr><td>TBT (observed)</td><td class="num">15%</td><td class="num">≤ 200ms</td><td class="num">&gt; 600ms</td></tr>
+          <tr><td>FCP</td><td class="num">10%</td><td class="num">≤ 1.8s</td><td class="num">&gt; 3.0s</td></tr>
+        </tbody>
+      </table>
+
+      <h2>The provisional score</h2>
+      <p>INP needs a real interaction. On a freshly loaded page there isn't one yet, so INP's
+        25% is redistributed proportionally across the other metrics and the score is marked
+        <span class="mono">· provisional</span>. Interact with the page to include responsiveness.</p>
+      <p>A provisional score is never compared against a non-provisional one — the two have
+        different weighting bases. Passive provisional readings aren't stored at all. The one
+        exception is a deliberate <b>Cold Run</b>: it is kept as a baseline even while provisional
+        (otherwise cold history could never accumulate) and is only ever compared with another
+        provisional cold run.</p>
+
+      <h2>Readings that aren't stored</h2>
+      <p>A reading taken before the page finishes loading is tagged
+        <span class="mono">loading</span> and never written to history — the values are still
+        moving. Repeated passive reads of an unchanged page aren't stored either, so the
+        20-run window holds real baselines instead of duplicates.</p>
+
+      <h2>Grade bands</h2>
+      <p>Aligned to Lighthouse's boundaries so the same colour means the same thing across tools:
+        <span class="mono">≥ 90</span> green, <span class="mono">50–89</span> amber,
+        <span class="mono">&lt; 50</span> red.</p>
+
+      <h2>The four categories</h2>
+      <p>Performance, Accessibility, Best Practices, and SEO are scored independently, each with a
+        confidence label. There is deliberately <b>no single averaged site grade</b> — averaging a
+        high-confidence performance score with a shallow SEO check produces a meaningless number.</p>
+      <p>Best Practices is 12 fixed checks and SEO (basic) is 4. Both are pass rates over the
+        checks that can actually be verified here: anything unverifiable (response headers outside
+        the DevTools panel, for instance) is marked <span class="mono">unknown</span> and left out
+        of the denominator rather than counted as a pass. Click either score in PerfLens to see
+        every check and why it passed, failed, or couldn't be run.</p>
+
+      <h2>Honest gaps</h2>
+      <p>Any metric that can't be measured shows <span class="mono">—</span> with the reason
+        (e.g. "no interaction yet", or a cross-origin resource with no Timing-Allow-Origin). PerfLens
+        never substitutes a default or hides the gap.</p>
+
+      <p style="margin-top:32px"><a href="https://web.dev/articles/vitals" target="_blank" rel="noopener">More on Web Vitals →</a></p>
+    </main>
+  </body>
+</html>

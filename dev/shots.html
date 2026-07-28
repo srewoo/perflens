@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>PerfLens — store asset harness</title>
+    <style>
+      /*
+       * Each frame is exactly one store asset; `#frame` is what gets captured.
+       * Colours are the app's own warm-graphite + brass tokens (see theme.css) so
+       * the marketing frame and the product inside it read as one thing.
+       */
+      html, body { margin: 0; background: #131210; }
+      #frame { position: relative; overflow: hidden; }
+
+      .stage {
+        width: 100%; height: 100%; box-sizing: border-box;
+        display: flex; align-items: center; gap: 46px;
+        padding: 44px 54px;
+        background:
+          radial-gradient(1000px 560px at 14% -14%, #2A251D 0%, transparent 60%),
+          radial-gradient(820px 480px at 106% 116%, #232019 0%, transparent 56%),
+          linear-gradient(148deg, #131210 0%, #1B1917 100%);
+      }
+      .stage.centred { justify-content: center; }
+
+      /* Faint measurement grid — on-brand, and it keeps large areas from reading
+         as empty without competing with the UI. */
+      .stage::before {
+        content: ''; position: absolute; inset: 0; pointer-events: none;
+        background-image:
+          linear-gradient(to right, rgba(227, 165, 74, 0.045) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(227, 165, 74, 0.045) 1px, transparent 1px);
+        background-size: 44px 44px;
+        mask-image: linear-gradient(118deg, rgba(0, 0, 0, 0.9), transparent 66%);
+      }
+
+      .caption { position: relative; flex: 1 1 0; min-width: 0; max-width: 400px; }
+      .caption h1 {
+        margin: 0 0 15px; font: 600 31px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        color: #ECE7DF; letter-spacing: -0.022em;
+      }
+      .caption p {
+        margin: 0; font: 400 15.5px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        color: #A8A093;
+      }
+      .caption .kbd {
+        display: inline-flex; align-items: center; gap: 8px; margin-top: 20px;
+        padding: 7px 12px; border-radius: 7px;
+        border: 1px solid #403830; background: #1B1917; color: #A8A093;
+        font: 500 12px ui-monospace, "SF Mono", Menlo, monospace;
+      }
+      .caption .kbd b { color: #E3A54A; font-weight: 600; }
+
+      /* Neutral window frame so the surface reads as real UI, not a bare crop. */
+      .chrome {
+        position: relative; flex: none; border-radius: 13px; overflow: hidden;
+        background: #131210; border: 1px solid #403830;
+        box-shadow: 0 34px 76px -22px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(236, 231, 223, 0.03);
+      }
+      .chrome > .bar {
+        display: flex; align-items: center; gap: 7px; padding: 10px 13px;
+        background: #232019; border-bottom: 1px solid #403830;
+      }
+      .chrome > .bar i { width: 9px; height: 9px; border-radius: 50%; background: #4a4238; }
+      .chrome > .bar .addr {
+        margin-left: 9px; flex: 1; height: 18px; border-radius: 9px; background: #131210;
+        display: flex; align-items: center; padding: 0 10px; color: #746D62;
+        font: 400 10.5px ui-monospace, "SF Mono", Menlo, monospace;
+      }
+
+      /*
+       * The surfaces are taller than any store screenshot, so each is clipped to a
+       * fixed height with a soft fade. A hard cut mid-element looks like a broken
+       * capture; the fade reads as "there is more below", which is true.
+       */
+      .surface { background: var(--bg-0); overflow: hidden; }
+      .surface.fade {
+        mask-image: linear-gradient(to bottom, #000 calc(100% - 76px), transparent 100%);
+      }
+      .surface.popup { width: 440px; height: 668px; }
+      .surface.panel { width: 1086px; height: 660px; }
+    </style>
+  </head>
+  <body>
+    <div id="frame"></div>
+    <script type="module" src="./shots.ts"></script>
+  </body>
+</html>

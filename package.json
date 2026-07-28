@@ -1,0 +1,32 @@
+{
+  "name": "perflens",
+  "version": "2.0",
+  "description": "PerfLens — a real-session performance observer for Chrome (MV3). Popup + DevTools panel.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "prebuild": "node scripts/copy-axe.mjs && node scripts/make-icons.mjs",
+    "build": "tsc --noEmit && vite build",
+    "zip": "node scripts/pack-zip.mjs",
+    "store:assets": "node scripts/make-store-assets.mjs",
+    "store:shots": "node scripts/capture-store-assets.mjs",
+    "package": "npm run build && npm run store:assets && npm run zip",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^2.0.0-beta.28",
+    "@types/chrome": "^0.0.270",
+    "jsdom": "^24.1.1",
+    "playwright": "^1.62.0",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.2",
+    "vitest": "^2.0.5"
+  },
+  "dependencies": {
+    "axe-core": "^4.12.1"
+  }
+}

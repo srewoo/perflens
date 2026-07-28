@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PerfLens</title>
+    <style>
+      /* Chrome popups size to the body; 440px fits the action row comfortably. */
+      html, body { width: 440px; }
+      /* Popped-out standalone window: fill it and centre the content column. */
+      html.standalone, body.standalone { width: auto; }
+      body.standalone { display: flex; justify-content: center; background: var(--bg-0); min-height: 100vh; }
+      body.standalone #app { width: 100%; max-width: 900px; }
+    </style>
+  </head>
+  <body>
+    <main id="app" aria-live="polite">
+      <div class="state">
+        <div class="st">Reading this page…</div>
+        <div class="sd">Collecting live Web Vitals — no reload.</div>
+      </div>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

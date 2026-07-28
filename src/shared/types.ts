@@ -1,0 +1,205 @@
+/**
+ * PerfLens shared data model.
+ *
+ * This is the single source of truth shared by the collector, popup, and
+ * DevTools panel (PRD R-U1). It is deliberately serialisable: every run is
+ * persisted to chrome.storage as it is produced (PRD §11, MV3 SW termination).
+ */
+
+/**
+ * Bump when the persisted shape changes; exported runs carry this (PRD F10).
+ * v2 adds `categoryChecks` (the per-check evidence behind Best Practices/SEO)
+ * and the `loading` run tag.
+ */
+export const SCHEMA_VERSION = 2 as const;
+
+export type MetricId = 'LCP' | 'INP' | 'CLS' | 'FCP' | 'TTFB' | 'TBT';
+
+/** Metrics that contribute to the Performance score (TTFB is shown, not scored). */
+export type ScoredMetricId = Exclude<MetricId, 'TTFB'>;
+
+/** Web Vitals quality band, aligned to the standard good/needs-improvement/poor. */
+export type Band = 'good' | 'needs-improvement' | 'poor';
+
+/** Grade colour band for the overall score (PRD §8.3, D-2 — 90/50 boundaries). */
+export type Grade = 'good' | 'average' | 'poor';
+
+export type RunType = 'cold' | 'warm';
+export type NavType = 'hard' | 'soft';
+export type BuildKind = 'development' | 'production-like' | 'unknown';
+export type Confidence = 'high' | 'medium' | 'low';
+
+/**
+ * Tags that gate comparison and scoring (PRD R-M2, R-M6, §8.2).
+ * `provisional` — no interaction recorded, INP excluded, never stored/compared.
+ * `partial`     — collector injected after navigation began.
+ * `soft-nav`    — SPA route change; never compared to hard navigations.
+ * `a11y-scanned`— axe-core ran this session; INP excluded from regression.
+ * `forced`      — user forced a score past a dev-build banner.
+ * `loading`     — the document had not reached `load`; values are still moving
+ *                 and the run is never stored (PRD §10 required states).
+ */
+export type RunTag =
+  | 'provisional' | 'partial' | 'soft-nav' | 'a11y-scanned' | 'forced' | 'loading';
+
+/** A single measured metric. `value` is null when unavailable (PRD R-M4). */
+export interface MetricSample {
+  readonly id: MetricId;
+  readonly value: number | null;
+  readonly unit: 'ms' | 's' | 'score';
+  readonly band: Band | null;
+  /** Why the value is null, surfaced verbatim in the UI (never hidden). */
+  readonly unavailableReason?: string;
+}
+
+/** Navigation Timing L2 breakdown, all in ms relative to navigation start. */
+export interface NavTiming {
+  readonly dns: number | null;
+  readonly tcp: number | null;
+  readonly tls: number | null;
+  readonly request: number | null;
+  readonly response: number | null;
+  readonly domInteractive: number | null;
+  readonly domComplete: number | null;
+  readonly load: number | null;
+}
+
+/** Run-context chip data — attached to every score, everywhere (PRD R-M1). */
+export interface RunContext {
+  readonly cache: 'cold' | 'warm' | 'unknown';
+  readonly network: '4g' | 'wifi' | 'ethernet' | 'unknown';
+  readonly deviceCores: number | null;
+  readonly deviceMemoryGb: number | null;
+  readonly build: BuildKind;
+}
+
+export interface EnvironmentInfo {
+  readonly framework: string | null;
+  readonly build: BuildKind;
+  readonly confidence: Confidence;
+  /** Human-readable signals that drove the verdict (PRD F7). */
+  readonly signals: readonly string[];
+}
+
+export interface CategoryScore {
+  readonly category: 'performance' | 'accessibility' | 'best-practices' | 'seo';
+  readonly score: number | null;
+  readonly confidence: Confidence;
+  readonly grade: Grade | null;
+}
+
+/** One binary check backing a category score (Best Practices / SEO). */
+export interface CategoryCheck {
+  readonly id: string;
+  readonly label: string;
+  readonly status: 'pass' | 'fail' | 'unknown';
+  readonly detail?: string;
+}
+
+/**
+ * A single prioritised finding (PRD F6). Ordered by impact ÷ effort, never
+ * severity alone. `estimatedGain` is always an estimate, never a promise.
+ */
+export interface Finding {
+  readonly id: string;
+  readonly title: string;
+  readonly severity: 'critical' | 'high' | 'medium' | 'low';
+  readonly estimatedGain: { readonly kind: 'time-ms' | 'score-points'; readonly value: number };
+  readonly effort: 'low' | 'medium' | 'high';
+  readonly why: string;
+  readonly affectedResources: readonly string[];
+  readonly docsUrl?: string;
+  /** impact ÷ effort — the ranking key (PRD F6). */
+  readonly rank: number;
+}
+
+export type ResourceCategory =
+  | 'image' | 'script' | 'stylesheet' | 'font' | 'media' | 'document' | 'other';
+
+export interface ResourceRollup {
+  readonly category: ResourceCategory | 'third-party';
+  readonly count: number;
+  readonly transferBytes: number;
+  readonly decodedBytes: number;
+  readonly blockingCount: number;
+  /** True when any resource in this rollup is a cross-origin blind spot. */
+  readonly hasBlindSpot: boolean;
+}
+
+export type ResourceIssueKind =
+  | 'oversized-image'
+  | 'oversized-render'
+  | 'legacy-image-format'
+  | 'missing-lazy-loading'
+  | 'render-blocking'
+  | 'redirect-chain'
+  | 'large-third-party'
+  | 'slow-resource';
+
+/** A raw resource signal — findings (F6) rank these into user-facing findings. */
+export interface ResourceIssue {
+  readonly id: string;
+  readonly kind: ResourceIssueKind;
+  readonly resources: readonly string[];
+  readonly bytes: number;
+  /** Rough time cost in ms, when estimable (e.g. transfer time on 4G). */
+  readonly timeCostMs: number;
+  readonly severity: Finding['severity'];
+  readonly effort: Finding['effort'];
+}
+
+export interface ResourceAnalysis {
+  readonly rollups: readonly ResourceRollup[];
+  readonly thirdParty: ResourceRollup;
+  readonly pageWeightBytes: number;
+  /** True when cross-origin blind spots mean the real weight is higher (≥). */
+  readonly pageWeightLowerBound: boolean;
+  readonly blindSpotCount: number;
+  readonly issues: readonly ResourceIssue[];
+}
+
+/**
+ * The per-check evidence behind the check-based categories. Persisted so the UI
+ * can always answer "why is Best Practices 50?" (PRD §8.4, R-U4).
+ */
+export interface CategoryChecks {
+  readonly 'best-practices': readonly CategoryCheck[];
+  readonly seo: readonly CategoryCheck[];
+}
+
+/** The LCP element, for highlight-on-hover (PRD F1). */
+export interface LcpElement {
+  /** A best-effort CSS selector, used to re-find the node in the page. */
+  readonly selector: string;
+  /** Short human label (tag + text or filename) for the UI. */
+  readonly label: string;
+}
+
+/** The complete result of one measurement session. */
+export interface PerfRun {
+  readonly schemaVersion: typeof SCHEMA_VERSION;
+  readonly id: string;
+  readonly url: string;
+  readonly title: string;
+  readonly timestamp: number;
+  readonly runType: RunType;
+  readonly navType: NavType;
+  readonly tags: readonly RunTag[];
+  readonly context: RunContext;
+  readonly environment: EnvironmentInfo;
+  readonly metrics: Readonly<Record<MetricId, MetricSample>>;
+  readonly navTiming: NavTiming;
+  /** Overall performance score, or null when suppressed (dev build). */
+  readonly score: number | null;
+  readonly grade: Grade | null;
+  /** True when the score is provisional (no INP yet) — never stored (PRD §8.2). */
+  readonly provisional: boolean;
+  readonly categories: readonly CategoryScore[];
+  /** Evidence behind the check-based categories (schema v2+). */
+  readonly categoryChecks: CategoryChecks;
+  readonly findings: readonly Finding[];
+  readonly rootCause: string | null;
+  readonly resources: ResourceAnalysis | null;
+  /** The LCP element when the collector could identify it (PRD F1). */
+  readonly lcpElement: LcpElement | null;
+}

@@ -1,0 +1,27 @@
+/* DevTools panel — wider depth surface. */
+body { width: auto; }
+.panel-root { max-width: 960px; margin: 0 auto; }
+
+/* tab bar */
+.devtabs { display: flex; gap: 2px; padding: 0 10px; background: var(--bg-2); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.devtab { font: inherit; font-family: var(--mono); font-size: 11.5px; color: var(--tx-lo); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 9px 13px; cursor: pointer; white-space: nowrap; }
+.devtab:hover { color: var(--tx-mid); }
+.devtab.on { color: var(--tx-hi); border-bottom-color: var(--accent); }
+.devtab .tabn { font-size: 10px; color: var(--tx-lo); background: var(--bg-3); border-radius: 5px; padding: 0 5px; margin-left: 2px; }
+.tab-body { min-height: 200px; }
+
+/* metric rail */
+.rail { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
+.rcard { background: var(--bg-1); padding: 11px 12px; min-width: 0; }
+.rcard .rk { font-family: var(--mono); font-size: 10px; letter-spacing: .04em; color: var(--tx-lo); display: flex; align-items: center; gap: 6px; }
+.rcard .rv { font-family: var(--mono); font-size: 19px; font-weight: 600; margin-top: 4px; }
+.rcard .rv small { font-size: 10px; color: var(--tx-lo); font-weight: 400; }
+.rcard .rv.mut { color: var(--tx-lo); }
+.rcard .spark { display: block; margin-top: 6px; }
+.rcard .rd { font-family: var(--mono); font-size: 10px; margin-top: 5px; }
+.rcard .rd.mut { color: var(--tx-lo); }
+@media (max-width: 720px) { .rail { grid-template-columns: repeat(3, 1fr); } }
+
+/* per-request resource table shares .restable styles from theme.css */
+.tab-body .restable-wrap { border: 0; }
+.tab-body .restable td:first-child { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

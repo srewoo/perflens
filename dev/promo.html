@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>PerfLens — promo tiles</title>
+    <style>
+      /*
+       * The promo tiles, at the exact pixel sizes the Chrome Web Store accepts.
+       * Rendered in a browser rather than drawn pixel-by-pixel so the wordmark
+       * uses real type instead of a bitmap font. `?tile=small|marquee`.
+       *
+       * Store rules honoured here: fully opaque background, no cropped text, and
+       * generous margins so nothing sits against an edge.
+       */
+      html, body { margin: 0; background: #131210; }
+      #tile {
+        position: relative; overflow: hidden; box-sizing: border-box;
+        display: flex; align-items: center; gap: var(--gap);
+        /* The app's own warm-graphite tokens (theme.css), not a generic dark blue. */
+        background:
+          radial-gradient(900px 520px at 12% -18%, #2A251D 0%, transparent 60%),
+          radial-gradient(700px 420px at 106% 120%, #232019 0%, transparent 55%),
+          linear-gradient(148deg, #131210 0%, #1B1917 100%);
+        font-family: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+      }
+
+      /* A faint measurement grid — on-brand, and it fills dead space. */
+      #tile::before {
+        content: ''; position: absolute; inset: 0; pointer-events: none;
+        background-image:
+          linear-gradient(to right, rgba(227, 165, 74, 0.055) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(227, 165, 74, 0.055) 1px, transparent 1px);
+        background-size: var(--grid) var(--grid);
+        mask-image: linear-gradient(115deg, rgba(0, 0, 0, 0.85), transparent 68%);
+      }
+
+      .mark { flex: none; position: relative; }
+      .copy { position: relative; min-width: 0; max-width: var(--copy-w); }
+
+      .wordmark {
+        margin: 0; color: #ECE7DF; font-weight: 600; letter-spacing: -0.032em;
+        font-size: var(--name); line-height: 1;
+      }
+      .tagline {
+        margin: var(--tag-gap) 0 0; color: #A8A093; font-weight: 400;
+        font-size: var(--tag); line-height: 1.4; letter-spacing: -0.005em;
+        /* Balanced wrapping beats a hand-placed <br>, which breaks at every size. */
+        text-wrap: balance;
+      }
+      .rule {
+        margin: var(--rule-gap) 0 0; height: 1px; border: 0;
+        background: linear-gradient(to right, rgba(227, 165, 74, 0.55), rgba(227, 165, 74, 0));
+      }
+      .privacy {
+        display: flex; align-items: center; gap: var(--dot-gap);
+        margin: var(--rule-gap) 0 0; color: #4fc98a;
+        font-size: var(--privacy); font-weight: 500; letter-spacing: 0.02em;
+      }
+      .privacy .dot {
+        width: var(--dot); height: var(--dot); border-radius: 50%; background: #4fc98a;
+        box-shadow: 0 0 0 calc(var(--dot) * 0.55) rgba(79, 201, 138, 0.16);
+      }
+
+      /* 440x280 — required tile, shown small, so only the essentials. */
+      #tile.small {
+        width: 440px; height: 280px; padding: 0 34px;
+        --gap: 20px; --grid: 28px; --name: 44px; --tag: 14px; --privacy: 11.5px;
+        --tag-gap: 10px; --rule-gap: 12px; --dot: 5px; --dot-gap: 7px; --copy-w: 250px;
+      }
+      /* 1400x560 — marquee, shown large, so it can carry a longer line. */
+      #tile.marquee {
+        width: 1400px; height: 560px; padding: 0 96px;
+        --gap: 64px; --grid: 56px; --name: 104px; --tag: 30px; --privacy: 21px;
+        --tag-gap: 22px; --rule-gap: 24px; --dot: 10px; --dot-gap: 13px; --copy-w: 880px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="tile"><div class="mark"></div><div class="copy"></div></div>
+    <script type="module" src="./promo.ts"></script>
+  </body>
+</html>
