@@ -47,12 +47,34 @@ function isDuplicateOf(run: PerfRun, last: PerfRun | undefined): boolean {
  * with a non-provisional run would compare unlike numbers.
  */
 export function canCompare(a: PerfRun, b: PerfRun): { ok: boolean; reason?: string } {
+  // The scoring curve changed in schema v3 (calibrated to a real population), so
+  // a v2 score and a v3 score are different quantities that happen to share a
+  // range. Their *metrics* are still valid and still shown — only the comparison
+  // is refused, which is better than silently reporting a phantom regression.
+  if (a.schemaVersion !== b.schemaVersion) {
+    return {
+      ok: false,
+      reason: `recorded under different scoring versions (v${a.schemaVersion} vs v${b.schemaVersion}) — the score curve changed between them`,
+    };
+  }
+  // Throttled and un-throttled readings measure different machines by design —
+  // that is the entire point of throttling — so they are never comparable.
+  if (a.context.throttle !== b.context.throttle) {
+    return {
+      ok: false,
+      reason: `different throttling (${describeThrottle(a.context.throttle)} vs ${describeThrottle(b.context.throttle)})`,
+    };
+  }
   if (a.runType !== b.runType) return { ok: false, reason: `different cache state (${a.runType} vs ${b.runType})` };
   if (a.navType !== b.navType) return { ok: false, reason: `different navigation type (${a.navType} vs ${b.navType})` };
   if (a.provisional !== b.provisional) {
     return { ok: false, reason: 'one run has no interaction recorded (provisional), the other does' };
   }
   return { ok: true };
+}
+
+function describeThrottle(profile: string): string {
+  return profile === 'none' ? 'unthrottled' : profile;
 }
 
 /** Trim a run to fit the per-run budget (metrics + findings + top-30 resources). */
@@ -77,6 +99,9 @@ export function pushCapped(list: readonly PerfRun[], run: PerfRun): PerfRun[] {
 
 /** A regression is any drop in score > threshold, or a metric worsening > threshold. */
 export function regressed(prev: PerfRun, curr: PerfRun): boolean {
+  // Scores from different schema versions sit on different curves; a diff across
+  // that boundary would report a regression that never happened.
+  if (prev.schemaVersion !== curr.schemaVersion) return false;
   if (prev.score !== null && curr.score !== null && prev.score > 0) {
     if ((prev.score - curr.score) / prev.score > REGRESSION_THRESHOLD) return true;
   }

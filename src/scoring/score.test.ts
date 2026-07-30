@@ -1,43 +1,55 @@
 import { describe, it, expect } from 'vitest';
 import { metricScore, computePerformanceScore } from './score';
-import { gradeFor, bandFor, METRIC_THRESHOLDS } from '../shared/thresholds';
+import { gradeFor, bandFor, METRIC_CURVES } from '../shared/thresholds';
 
-describe('metricScore', () => {
-  it('scores 100 at or below the good anchor', () => {
-    expect(metricScore('LCP', 2.5)).toBe(100);
-    expect(metricScore('LCP', 1.0)).toBe(100);
-    expect(metricScore('CLS', 0.1)).toBe(100);
-    expect(metricScore('INP', 200)).toBe(100);
+/**
+ * The curve is calibrated, so these expectations are external facts, not
+ * self-consistency checks: p10 must score 90 and the median must score 50 for
+ * every metric, which is what makes a PerfLens sub-score mean the same thing as
+ * a Lighthouse one.
+ */
+describe('metricScore — log-normal calibration', () => {
+  it('scores the p10 anchor at 90 for every metric', () => {
+    for (const [id, curve] of Object.entries(METRIC_CURVES)) {
+      expect(metricScore(id as 'LCP', curve.p10)).toBe(90);
+    }
   });
 
-  it('scores 0 at or above the poor anchor', () => {
-    expect(metricScore('LCP', 4.0)).toBe(0);
-    expect(metricScore('LCP', 8.0)).toBe(0);
-    expect(metricScore('INP', 500)).toBe(0);
+  it('scores the population median at 50 for every metric', () => {
+    for (const [id, curve] of Object.entries(METRIC_CURVES)) {
+      expect(metricScore(id as 'LCP', curve.median)).toBe(50);
+    }
+  });
+
+  it('agrees with Lighthouse on the published anchors', () => {
+    expect(metricScore('LCP', 2.5)).toBe(90);
+    expect(metricScore('LCP', 4.0)).toBe(50);
+    expect(metricScore('CLS', 0.1)).toBe(90);
+    expect(metricScore('CLS', 0.25)).toBe(50);
+    expect(metricScore('TBT', 200)).toBe(90);
+    expect(metricScore('TBT', 1200)).toBe(50);
+  });
+
+  it('no longer awards 100 for merely reaching the "good" band', () => {
+    // The old curve did, which is precisely why the number was uncalibrated:
+    // 2.5s LCP is the entry price to "good", not a perfect result.
+    expect(metricScore('LCP', 2.5)).toBeLessThan(100);
+    expect(metricScore('LCP', 0.4)).toBe(100); // genuinely excellent still tops out
+  });
+
+  it('keeps a far-past-poor value above 0 rather than flooring it', () => {
+    // A floor at the poor anchor hid the difference between bad and disastrous.
+    expect(metricScore('LCP', 8.0)).toBeGreaterThan(0);
+    expect(metricScore('LCP', 8.0)).toBeLessThan(metricScore('LCP', 5.0));
   });
 
   it('is monotonically non-increasing as the metric worsens', () => {
     let prev = 101;
-    for (let v = 2.5; v <= 4.0; v += 0.1) {
+    for (let v = 0.5; v <= 12.0; v += 0.1) {
       const s = metricScore('LCP', v);
       expect(s).toBeLessThanOrEqual(prev);
       prev = s;
     }
-  });
-
-  it('places a mid-band value strictly between 0 and 100', () => {
-    const s = metricScore('LCP', 3.25); // midpoint of 2.5..4.0
-    expect(s).toBeGreaterThan(0);
-    expect(s).toBeLessThan(100);
-  });
-
-  it('interpolates in log space, as the bundled explainer states', () => {
-    // The log-space midpoint of the band is its geometric mean, so that value —
-    // not the arithmetic midpoint — must land on the curve's halfway shape.
-    const t = METRIC_THRESHOLDS.LCP;
-    const geometricMid = Math.sqrt(t.good * t.poor);
-    const expected = Math.round((1 - Math.pow(0.5, 1.5)) * 100);
-    expect(metricScore('LCP', geometricMid)).toBe(expected);
   });
 
   it('is safe for non-positive values (log domain guard)', () => {
@@ -47,17 +59,17 @@ describe('metricScore', () => {
 });
 
 describe('computePerformanceScore', () => {
-  it('returns 100 when every metric is at its good anchor', () => {
+  it('scores 90 — not 100 — when every metric sits exactly at the good band edge', () => {
     const r = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 200, FCP: 1.8 });
-    expect(r.score).toBe(100);
+    expect(r.score).toBe(90);
     expect(r.grade).toBe('good');
     expect(r.provisional).toBe(false);
   });
 
-  it('returns 0 when every metric is at its poor anchor', () => {
-    const r = computePerformanceScore({ LCP: 4.0, INP: 500, CLS: 0.25, TBT: 600, FCP: 3.0 });
-    expect(r.score).toBe(0);
-    expect(r.grade).toBe('poor');
+  it('scores an all-median page at 50', () => {
+    const r = computePerformanceScore({ LCP: 4.0, INP: 500, CLS: 0.25, TBT: 1200, FCP: 3.0 });
+    expect(r.score).toBe(50);
+    expect(r.grade).toBe('average');
   });
 
   it('marks the run provisional and redistributes weight when INP is absent', () => {

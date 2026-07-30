@@ -2,9 +2,16 @@ import type { NavTiming } from '../shared/types';
 
 /**
  * Pure Web Vitals computation from buffered PerformanceObserver entries.
- * Split out from the observer so it is unit-testable against known values —
- * this is the NFR-7 accuracy gate (±5% for LCP/FCP/TTFB, ±0.01 for CLS vs the
- * web-vitals library's algorithms, which these replicate).
+ *
+ * Split out from the observer so it can be driven directly. The tests in this
+ * directory come in two kinds and only one of them is a real gate:
+ *  - `compute.test.ts` pins behaviour against worked examples. Useful for edge
+ *    cases and documentation, but it can only ever prove the code agrees with
+ *    whoever wrote the test.
+ *  - `accuracy.test.ts` is the **NFR-7 accuracy gate**: it runs the real
+ *    `web-vitals` library and this implementation over identical entries and
+ *    diffs them. That is the one that can catch a misunderstanding of the spec,
+ *    and the one to trust when quoting accuracy.
  */
 
 export interface LayoutShiftEntry {
@@ -29,6 +36,24 @@ export interface NavLike {
   readonly domComplete: number;
   readonly loadEventEnd: number;
   readonly duration: number;
+  /**
+   * When the page was prerendered, the moment the user actually activated it.
+   * 0 (or absent) for a normal navigation.
+   */
+  readonly activationStart?: number;
+}
+
+/**
+ * Timeline offset to subtract from paint metrics on a prerendered page.
+ *
+ * A prerendered page starts loading before the user asks for it, so its paint
+ * entries sit far to the left of the moment they saw anything. Left uncorrected
+ * this reports an LCP of near-zero and flatters prerendering, which is what
+ * web-vitals corrects for by rebasing on `activationStart`.
+ */
+export function activationOffset(nav: NavLike | null): number {
+  const start = nav?.activationStart;
+  return typeof start === 'number' && start > 0 ? start : 0;
 }
 
 /** LCP = start time of the latest largest-contentful-paint candidate (ms). */
@@ -65,26 +90,80 @@ export function computeCls(shifts: readonly LayoutShiftEntry[]): number {
   return round3(max);
 }
 
-/** TBT (observed): total blocking time = sum over long tasks of (duration − 50). */
-export function computeTbt(longTaskDurations: readonly number[]): number {
-  return Math.round(longTaskDurations.reduce((sum, d) => sum + Math.max(0, d - 50), 0));
+export interface LongTaskEntry {
+  readonly startTime: number;
+  readonly duration: number;
 }
 
 /**
- * INP approximation: the worst interaction latency. For the small interaction
- * counts typical of a session this matches web-vitals' high-percentile pick.
+ * TBT (observed): sum over long tasks of (blocking portion − 50ms), counting
+ * **only the load window** — tasks that start before `windowEnd`, clipped at it.
+ *
+ * The window matters more than the formula. TBT describes how blocked the main
+ * thread was *while the page was loading*; an SPA keeps producing long tasks for
+ * as long as it is open, so summing every task ever observed makes TBT grow
+ * without bound and the score decay the longer the tab sits there. Two readings
+ * of an unchanged page would then legitimately disagree, and the later one would
+ * always look worse.
+ */
+export function computeTbt(longTasks: readonly LongTaskEntry[], windowEnd: number): number {
+  let total = 0;
+  for (const task of longTasks) {
+    if (task.startTime >= windowEnd) continue;
+    const blocking = Math.min(task.duration, windowEnd - task.startTime);
+    total += Math.max(0, blocking - 50);
+  }
+  return Math.round(total);
+}
+
+/**
+ * INP, following web-vitals' algorithm rather than approximating it.
+ *
+ * Two steps that both matter:
+ *
+ * 1. **Group by `interactionId`.** One interaction emits several event entries
+ *    (pointerdown, pointerup, click); the interaction's latency is the longest of
+ *    them, not the sum and not each one separately.
+ * 2. **Take the high percentile, not the max.** INP is the ~98th percentile:
+ *    index `min(9, floor(count / 50))` into the interactions sorted slowest-first.
+ *    So it is the worst interaction for a short session, but from 50 interactions
+ *    on it starts discarding outliers — one accidental 2s stall in a long session
+ *    is not what the user experiences.
+ *
+ * Taking the plain maximum (as this did) only ever over-reports, and the longer
+ * the session the worse the over-report gets. `accuracy.test.ts` diffs this
+ * against the real library and fails on exactly that regression.
+ *
+ * One deliberate difference from web-vitals: it observes `event` entries with a
+ * 40ms `durationThreshold`, so a session of only very fast interactions reports
+ * no INP at all. PerfLens reports the longest one instead. Any value that low
+ * scores 100 on the INP curve either way, so nothing about the score changes —
+ * but reporting `null` would mark the run `provisional`, which would tell the
+ * user "you haven't interacted yet" when they demonstrably have.
  */
 export function computeInp(interactions: readonly InteractionEntry[]): {
   value: number | null;
   count: number;
 } {
-  const real = interactions.filter((i) => i.interactionId > 0);
-  if (real.length === 0) return { value: null, count: 0 };
-  return { value: Math.round(Math.max(...real.map((i) => i.duration))), count: real.length };
+  const worstPerInteraction = new Map<number, number>();
+  for (const i of interactions) {
+    if (i.interactionId <= 0) continue;
+    const current = worstPerInteraction.get(i.interactionId);
+    if (current === undefined || i.duration > current) {
+      worstPerInteraction.set(i.interactionId, i.duration);
+    }
+  }
+
+  const count = worstPerInteraction.size;
+  if (count === 0) return { value: null, count: 0 };
+
+  const slowestFirst = [...worstPerInteraction.values()].sort((a, b) => b - a);
+  const index = Math.min(slowestFirst.length - 1, Math.min(9, Math.floor(count / 50)));
+  return { value: Math.round(slowestFirst[index] as number), count };
 }
 
 export function computeTtfb(nav: NavLike | null): number | null {
-  return nav ? round0(nav.responseStart) : null;
+  return nav ? round0(Math.max(0, nav.responseStart - activationOffset(nav))) : null;
 }
 
 export function computeNavTiming(nav: NavLike | null): NavTiming {

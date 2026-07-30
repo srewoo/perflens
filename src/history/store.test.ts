@@ -57,6 +57,8 @@ describe('History Store (chrome.storage.local persistence)', () => {
       deviceCores: 8,
       deviceMemoryGb: 16,
       build: 'production-like',
+      observedMs: 4200,
+      throttle: 'none',
     },
     environment: {
       framework: 'React',
@@ -99,6 +101,8 @@ describe('History Store (chrome.storage.local persistence)', () => {
     rootCause: null,
     resources: null,
     lcpElement: null,
+    blocking: null,
+    attribution: { lcp: null, inp: null, cls: [] },
   };
 
   it('returns an empty array when no history exists for a URL', async () => {
@@ -126,10 +130,22 @@ describe('History Store (chrome.storage.local persistence)', () => {
       timestamp: 1700000060000,
     };
 
-    const list = await saveRun(secondRun);
-    expect(list).toHaveLength(2);
-    expect(list[0]?.id).toBe('run-2');
-    expect(list[1]?.id).toBe('run-1');
+    const { runs, stored } = await saveRun(secondRun);
+    expect(stored).toBe(true);
+    expect(runs).toHaveLength(2);
+    expect(runs[0]?.id).toBe('run-2');
+    expect(runs[1]?.id).toBe('run-1');
+  });
+
+  it('reports stored:false when the policy rejects the run', async () => {
+    // The Cold Run handshake depends on this: the service worker only claims a
+    // capture when the write landed, otherwise nobody stores the cold run.
+    const suppressed: PerfRun = { ...sampleRun, id: 'run-x', score: null };
+
+    const { stored, runs } = await saveRun(suppressed);
+    expect(stored).toBe(false);
+    expect(runs).toEqual([]);
+    expect(await getRuns('https://example.com/page')).toEqual([]);
   });
 
   it('clears history for a specific URL', async () => {

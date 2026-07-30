@@ -19,6 +19,8 @@ export interface ChromeMock {
   cold: { wasCold: boolean; captured: boolean };
   /** Make the collector unreachable, as if the tab had navigated away. */
   collectorGone: boolean;
+  /** Whether a requested throttled Cold Run is allowed to succeed. */
+  throttleGranted: boolean;
 }
 
 export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.url): ChromeMock {
@@ -30,6 +32,7 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
     snapshot,
     cold: { wasCold: false, captured: false },
     collectorGone: false,
+    throttleGranted: true,
   };
 
   const chromeMock = {
@@ -55,9 +58,9 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
         state.runtimeMessages.push(msg);
         switch (msg.type) {
           case 'PERFLENS_COLD_STATE':
-            return { type: 'PERFLENS_COLD_FLAG', ...state.cold };
+            return { type: 'PERFLENS_COLD_FLAG', throttle: 'none', ...state.cold };
           case 'PERFLENS_COLD_RUN':
-            return { type: 'PERFLENS_COLD_STARTED' };
+            return { type: 'PERFLENS_COLD_STARTED', throttled: state.throttleGranted };
           case 'PERFLENS_CLEAR':
             return {
               type: 'PERFLENS_CLEARED',
@@ -76,8 +79,15 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
     },
     storage: {
       local: {
-        get: vi.fn(async (key: string | null) =>
-          key === null ? { ...local } : { [key]: local[key] }),
+        // Mirrors the real API's three shapes: null for everything, one key, or
+        // an array of keys. The array form was missing, so a caller reading
+        // several keys at once silently got back a single bogus entry.
+        get: vi.fn(async (keys: string | string[] | null) => {
+          if (keys === null) return { ...local };
+          const out: Record<string, unknown> = {};
+          for (const k of Array.isArray(keys) ? keys : [keys]) out[k] = local[k];
+          return out;
+        }),
         set: vi.fn(async (obj: Record<string, unknown>) => { Object.assign(local, obj); }),
         remove: vi.fn(async (keys: string | string[]) => {
           for (const k of Array.isArray(keys) ? keys : [keys]) delete local[k];

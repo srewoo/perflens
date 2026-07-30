@@ -4,6 +4,9 @@ import { CLEARABLE_CATEGORIES } from '../shared/messages';
 import type { A11yResult, AxeImpact } from '../a11y/score';
 import { scoreAccessibility } from '../a11y/score';
 import { canCompare, regressed, MAX_RUNS_PER_URL } from '../history/policy';
+import { aggregate, cohortFor } from '../history/aggregate';
+import { fieldEnabled, NO_FIELD_ACCESS, type FieldSettings } from '../field/settings';
+import type { ThrottleProfile } from '../background/throttle';
 import type { ThemeMode } from './theme';
 import { DISPLAY_ORDER } from '../shared/thresholds';
 import { esc, bytes, shortUrl } from './format';
@@ -38,14 +41,14 @@ export function clearConfirm(origin: string, result?: ClearResult): string {
     return shell('Site data cleared', `
       <p class="ov-note">For <b>${esc(origin)}</b>:</p>
       <ul class="clr-list">${rows}</ul>
-      <p class="ov-warn">The HTTP disk cache can't be cleared for a single site. Use <b>Cold Run</b> to bypass it, or clear the browser cache globally in Chrome settings.</p>
+      <p class="ov-warn">The HTTP disk cache can't be cleared for a single site. <b>Cold Run</b> bypasses it instead, or clear the browser cache globally in Chrome settings.</p>
     `);
   }
   const rows = CLEARABLE_CATEGORIES.map((c) => `<li>${label(c)}</li>`).join('');
   return shell('Clear site data?', `
     <p class="ov-note">This removes the following for <b>${esc(origin)}</b> only — no other site is touched:</p>
     <ul class="clr-list plain">${rows}</ul>
-    <p class="ov-warn">Chrome cannot clear the HTTP disk cache for a single site. Use Cold Run (hard reload) to bypass it, or clear the browser cache globally from Chrome settings.</p>
+    <p class="ov-warn">Clearing cookies and storage <b>signs you out of this site</b>. For a cache-cold reading that keeps your session, use Cold Run instead. Chrome cannot clear the HTTP disk cache for a single site — Cold Run bypasses it, or clear the browser cache globally from Chrome settings.</p>
     <div class="ov-actions">
       <button class="btn ghost" data-action="back">Cancel</button>
       <button class="btn primary" data-action="clear-confirm">Clear data</button>
@@ -120,10 +123,17 @@ export function historyView(
   runs: readonly PerfRun[],
   usageBytes: number,
   selected?: string,
+  /** Why the current run wasn't stored, when the policy turned it away. */
+  rejectReason?: string,
 ): string {
   if (runs.length === 0) {
+    // "Take a Cold Run" is useless advice on a page whose runs can never be
+    // stored, so say what is actually blocking the write when we know.
+    const detail = rejectReason
+      ? `<div class="sd">${esc(rejectReason)}</div>`
+      : `<div class="sd">Run a Cold Run to capture a comparable baseline.</div>`;
     return shell('History', `<div class="state"><div class="st">No runs stored for this URL yet</div>
-      <div class="sd">Run a Cold Run to capture a comparable baseline.</div></div>`);
+      ${detail}</div>`);
   }
   const staged = runs.find((r) => r.id === selected);
   const rows = runs.map((r, i) => historyRow(r, runs[i + 1], staged)).join('');
@@ -132,6 +142,7 @@ export function historyView(
     ? `<p class="ov-note">Comparing against <b>${esc(new Date(staged.timestamp).toLocaleString())}</b>. Pick a second run to see the diff.</p>`
     : `<p class="ov-note">Last ${Math.min(runs.length, MAX_RUNS_PER_URL)} run(s) for this URL. Pick two comparable runs to diff them side by side.</p>`;
   return shell('History · this URL', `
+    ${summaryBlock(runs)}
     ${hint}
     <div class="ov-list">${rows}</div>
     <div class="hist-foot"><span>${esc(usage)}</span>
@@ -139,10 +150,81 @@ export function historyView(
   `);
 }
 
+/**
+ * The median of the comparable runs, with the spread that produced it.
+ *
+ * This is the honest headline for a page measured repeatedly: a single reading of
+ * a real session is noisy, and quoting one is how the same page comes to "score
+ * 62" and "score 84" ten minutes apart. Absent below `MIN_COHORT` runs, because
+ * a median of two is not more trustworthy than the latest reading — it just looks
+ * like it is.
+ */
+export function summaryBlock(runs: readonly PerfRun[]): string {
+  const agg = aggregate(cohortFor(runs));
+  if (!agg) return '';
+  const spread =
+    agg.p25Score !== null && agg.p75Score !== null && agg.p75Score !== agg.p25Score
+      ? `<span class="agg-spread">${agg.p25Score}–${agg.p75Score}</span>`
+      : '';
+  const metricRows = agg.metrics
+    .map(
+      (m) => `<div class="agg-m">
+        <span class="agg-mid">${esc(m.id)}</span>
+        <span class="agg-mv">${esc(fmtMetric(m.id, m.median))}</span>
+        <span class="agg-mr">${
+          m.p25 === m.p75 ? '' : `${esc(fmtMetric(m.id, m.p25))} – ${esc(fmtMetric(m.id, m.p75))}`
+        }</span>
+      </div>`,
+    )
+    .join('');
+  const noise = agg.noisy
+    ? `<p class="ov-warn">These runs disagree by ${
+        (agg.p75Score ?? 0) - (agg.p25Score ?? 0)
+      } points. Quote the median, not any single run — and check the <code>Window</code> chip, since CLS and INP keep accumulating for as long as a page stays open.</p>`
+    : '';
+  return `<div class="agg">
+    <div class="agg-head">
+      <div class="agg-score">
+        <span class="agg-n">${agg.medianScore ?? '—'}</span>
+        <span class="agg-l">median of ${agg.runCount}${spread ? ' · IQR ' : ''}${spread}</span>
+      </div>
+      ${sparkline(agg.scoreTrend)}
+    </div>
+    <div class="agg-sub">${esc(agg.label)} runs only — mixed conditions are never pooled.</div>
+    <div class="agg-body">${metricRows}</div>
+    ${noise}
+  </div>`;
+}
+
+/**
+ * Score trend, oldest to newest. Drawn in a fixed 0–100 viewBox so the line's
+ * height means the score itself; auto-scaling to the data would make a 79–81
+ * wobble look like a cliff.
+ */
+function sparkline(scores: readonly number[]): string {
+  if (scores.length < 2) return '';
+  const w = 96;
+  const h = 28;
+  const step = w / (scores.length - 1);
+  const points = scores
+    .map((s, i) => `${(i * step).toFixed(1)},${(h - (s / 100) * h).toFixed(1)}`)
+    .join(' ');
+  const last = scores[scores.length - 1] as number;
+  const colour = last >= 90 ? 'var(--good)' : last >= 50 ? 'var(--warn)' : 'var(--poor)';
+  return `<svg class="agg-spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"
+      role="img" aria-label="Score trend across ${scores.length} runs, oldest to newest">
+    <polyline points="${points}" fill="none" stroke="${colour}" stroke-width="1.5"
+      stroke-linejoin="round" stroke-linecap="round"/>
+  </svg>`;
+}
+
 function historyRow(r: PerfRun, prev: PerfRun | undefined, staged: PerfRun | undefined): string {
   const reg = prev ? regressed(prev, r) : false;
-  const delta = prev && prev.score !== null && r.score !== null ? r.score - prev.score : null;
   const cmp = prev ? canCompare(prev, r) : { ok: false };
+  // Only show a delta the two runs can actually support. Differing conditions or
+  // scoring versions make the subtraction meaningless, not merely approximate.
+  const delta =
+    prev && cmp.ok && prev.score !== null && r.score !== null ? r.score - prev.score : null;
   const versus = staged && staged.id !== r.id ? canCompare(staged, r) : undefined;
   const compareBtn = staged
     ? staged.id === r.id
@@ -256,8 +338,114 @@ export function checksView(title: string, checks: readonly CategoryCheck[]): str
   `);
 }
 
+/**
+ * How to obtain a CrUX API key.
+ *
+ * Shared by the consent dialog and the Settings screen deliberately: the two are
+ * one click apart, and a second hand-written copy of a six-step procedure is a
+ * copy that goes stale. Rendered expanded in the consent dialog, where it is the
+ * whole point of the screen, and collapsed in Settings, where it would otherwise
+ * bury the controls around it.
+ */
+export function cruxKeySteps(open: boolean): string {
+  return `<details class="steps-wrap"${open ? ' open' : ''}>
+    <summary>How to get a CrUX API key <span class="steps-time">~2 minutes, free</span></summary>
+    <ol class="steps">
+      <li>Open the <a href="https://console.cloud.google.com/apis/library/chromeuxreport.googleapis.com" target="_blank" rel="noopener">Chrome UX Report API page</a> in the Google Cloud console and sign in.</li>
+      <li>Pick a project from the selector at the top, or create one — any project works.</li>
+      <li>Press <b>Enable</b>. If it already says "Manage", it is enabled.</li>
+      <li>Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">APIs &amp; Services → Credentials</a> and choose <b>Create credentials → API key</b>.</li>
+      <li>Copy the key it shows you.</li>
+      <li><b>Recommended:</b> press <b>Edit API key</b> and under <i>API restrictions</i> limit it to
+        the Chrome UX Report API, so a leaked key can do nothing else.</li>
+    </ol>
+    <p class="steps-note">No billing details required. The quota is generous — PerfLens looks an
+      origin up at most once per surface session, not once per reading. Full reference:
+      <a href="https://developer.chrome.com/docs/crux/api" target="_blank" rel="noopener">CrUX API docs</a>.</p>
+  </details>`;
+}
+
+/**
+ * Consent gate for the CrUX field lookup (R-P1).
+ *
+ * Stated in full and up front, because this is the only thing PerfLens ever
+ * sends anywhere and an internal hostname can be disclosive on its own. The
+ * decline button is the plain one and is listed first: the safe choice should not
+ * be the one styled to be clicked.
+ */
+export function fieldConsent(origin: string): string {
+  return shell('Send this origin to Google?', `
+    <p class="ov-note">Field data comes from the <b>Chrome UX Report</b>, Google's public dataset of
+      real Chrome users. Using it means making a network request — the only one PerfLens ever makes.</p>
+    <div class="set-group">
+      <div class="set-k">What is sent</div>
+      <ul class="clr-list plain">
+        <li>The origin <b>${esc(origin)}</b> — scheme and host only</li>
+        <li>Your own CrUX API key</li>
+      </ul>
+      <div class="set-d">Nothing else. Not the path, query or fragment; not your score, metrics,
+        page content, cookies or identity.</div>
+    </div>
+    <div class="ov-warn">An internal or staging hostname can itself be sensitive — it may identify
+      your employer or an unreleased project. If that matters here, decline: everything else in
+      PerfLens works without this.</div>
+    <div class="set-group">
+      <div class="set-k">Your API key</div>
+      <div class="set-d">PerfLens ships no key of its own — a key bundled into an extension is a
+        published secret, and it would let the feature switch itself on. The key is stored only in
+        this browser profile.</div>
+      ${cruxKeySteps(true)}
+      <input class="ov-input" id="crux-key" type="password" autocomplete="off" spellcheck="false"
+        placeholder="Paste your CrUX API key" aria-label="CrUX API key" />
+    </div>
+    <div class="ov-actions">
+      <button class="btn ghost" data-action="back">Don't send anything</button>
+      <button class="btn primary" data-action="field-consent-accept">Enable field data</button>
+    </div>
+  `);
+}
+
+/**
+ * Cold Run setup: which throttling profile, if any (PRD F8).
+ *
+ * Presented as a choice rather than a hidden default because the trade-off is
+ * real in both directions. Un-throttled measures the machine the user actually
+ * has, which is the honest answer to "is this fast for me?" but is not comparable
+ * with anyone else's reading. Throttled is reproducible and matches the
+ * population the scoring curve was fitted to — at the cost of the `debugger`
+ * permission and a Chrome banner.
+ */
+export function coldRunSetup(current: ThrottleProfile, failure?: string): string {
+  const option = (profile: ThrottleProfile, title: string, detail: string): string =>
+    `<button class="ov-item${profile === current ? ' on' : ''}" data-action="cold-start" data-throttle="${profile}">
+      <b>${esc(title)}</b><span>${esc(detail)}</span></button>`;
+  return shell('Cold Run', `
+    <p class="ov-note">Every option hard-reloads with the HTTP cache bypassed and keeps you signed
+      in. They differ only in the machine PerfLens pretends to be.</p>
+    ${failure ? `<p class="ov-warn" role="alert">${esc(failure)}</p>` : ''}
+    <div class="ov-list">
+      ${option('none', 'This machine, as it is',
+        'Fastest and needs no extra permission. Honest for you; not comparable with a reading from different hardware.')}
+      ${option('slow-4g-4x', 'Slow 4G · 4× CPU slowdown',
+        "Lighthouse's mobile default. Reproducible across machines, and the conditions the scoring curve was fitted to.")}
+      ${option('fast-4g-2x', 'Fast 4G · 2× CPU slowdown',
+        'A mid-range device on a good connection. Also reproducible, less punishing.')}
+    </div>
+    <p class="ov-note">A throttled run is only ever compared with another run on the same profile —
+      mixing them would report a regression that is really just a different machine.</p>
+    <p class="ov-note">Throttling attaches Chrome's debugger to this tab, so Chrome shows a
+      <b>"PerfLens is debugging this browser"</b> banner while the reading is taken, and it cannot run
+      while DevTools is open on the same tab. Both end when the run does.</p>
+  `);
+}
+
 /** Settings — theme mode, storage usage, and bulk history deletion (R-H4). */
-export function settingsView(mode: ThemeMode, usageBytes: number, urlCount: number): string {
+export function settingsView(
+  mode: ThemeMode,
+  usageBytes: number,
+  urlCount: number,
+  field: FieldSettings = NO_FIELD_ACCESS,
+): string {
   const option = (m: ThemeMode, label: string) =>
     `<button class="seg${m === mode ? ' on' : ''}" data-action="theme-mode" data-mode="${m}">${label}</button>`;
   return shell('Settings', `
@@ -276,9 +464,31 @@ export function settingsView(mode: ThemeMode, usageBytes: number, urlCount: numb
       </div>
     </div>
     <div class="set-group">
+      <div class="set-k">Real-user field data (CrUX)</div>
+      ${
+        fieldEnabled(field)
+          ? `<div class="set-d"><b class="g-good">On.</b> The origin of the page you are measuring is
+              sent to Google's Chrome UX Report, with your API key, to fetch real-user percentiles.
+              Nothing else leaves this machine.</div>
+            <div class="ov-actions" style="justify-content:flex-start">
+              <button class="btn ghost" data-action="field-disable">Turn off and forget my key</button>
+            </div>`
+          : `<div class="set-d"><b>Off.</b> Compare your reading against the 75th percentile of real
+              Chrome users. Requires sending the page's origin to Google and your own CrUX API key —
+              ${field.consented ? 'you have consented but no key is stored.' : 'both are asked for explicitly.'}</div>
+            ${cruxKeySteps(false)}
+            <div class="ov-actions" style="justify-content:flex-start">
+              <button class="btn ghost" data-action="field-enable">Set up field data…</button>
+            </div>`
+      }
+    </div>
+    <div class="set-group">
       <div class="set-k">Privacy</div>
-      <div class="set-d">PerfLens reads page timing locally and makes no network requests of its own.
-        Nothing is uploaded, and exports are local files or clipboard copies.</div>
+      <div class="set-d">PerfLens reads page timing locally. ${
+        fieldEnabled(field)
+          ? 'The CrUX lookup above is the only network request it makes, and it sends the origin and nothing else.'
+          : 'It makes no network requests at all in this configuration.'
+      } Runs, exports and history stay in this browser profile as local files or clipboard copies.</div>
     </div>
   `);
 }

@@ -76,8 +76,8 @@ describe('buildRun', () => {
 
   it('keeps the evidence behind the check-based categories', () => {
     const run = buildRun(base, opts);
-    expect(run.categoryChecks['best-practices']).toHaveLength(12);
-    expect(run.categoryChecks.seo).toHaveLength(4);
+    expect(run.categoryChecks['best-practices'].length).toBeGreaterThanOrEqual(38);
+    expect(run.categoryChecks.seo.length).toBeGreaterThanOrEqual(15);
     expect(run.categoryChecks['best-practices'].some((c) => c.id === 'https')).toBe(true);
   });
 

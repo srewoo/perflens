@@ -1,5 +1,6 @@
 import type { Grade, ScoredMetricId } from '../shared/types';
-import { METRIC_THRESHOLDS, gradeFor } from '../shared/thresholds';
+import { METRIC_CURVES, METRIC_THRESHOLDS, gradeFor } from '../shared/thresholds';
+import { logNormalScore } from './statistics';
 
 /**
  * Pure PerfLens scoring (PRD §8). No DOM, no chrome APIs — this is the
@@ -22,26 +23,14 @@ export interface ScoreResult {
 }
 
 /**
- * Interpolation between the good (100) and poor (0) anchors, in **log space**
- * (PRD §8.1). Metric distributions are log-normal, so the position within the
- * band is measured on ln(value); the `SHAPE` exponent then eases the curve so
- * scores fall off gently near "good" and steeply near "poor — the same
- * perceptual shape as Lighthouse, even though the absolute values differ.
- *
- * This is the exact formula documented in the bundled explainer
- * (`public/how-scoring.html`); the two must never drift apart.
+ * A metric's 0–100 sub-score: its position in the log-normal distribution of
+ * that metric across real sites (PRD §8.1). 90 means "as fast as the fastest
+ * 10% of the web", 50 means "median". See `statistics.ts` for why this replaced
+ * an anchor-interpolated curve, and `public/how-scoring.html` for the
+ * user-facing explanation — the two must never drift apart.
  */
-const SHAPE = 1.5;
-
 export function metricScore(id: ScoredMetricId, value: number): number {
-  const t = METRIC_THRESHOLDS[id];
-  if (value <= t.good) return 100;
-  if (value >= t.poor) return 0;
-  // Position within the band on a logarithmic scale (0 at good, 1 at poor).
-  const ratio =
-    (Math.log(value) - Math.log(t.good)) / (Math.log(t.poor) - Math.log(t.good));
-  const shaped = Math.pow(clamp(ratio, 0, 1), SHAPE);
-  return clamp(Math.round((1 - shaped) * 100), 0, 100);
+  return clamp(Math.round(logNormalScore(METRIC_CURVES[id], value) * 100), 0, 100);
 }
 
 /**

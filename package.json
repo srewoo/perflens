@@ -1,6 +1,6 @@
 {
   "name": "perflens",
-  "version": "2.0",
+  "version": "2.1",
   "description": "PerfLens — a real-session performance observer for Chrome (MV3). Popup + DevTools panel.",
   "type": "module",
   "private": true,
@@ -24,7 +24,8 @@
     "playwright": "^1.62.0",
     "typescript": "^5.5.4",
     "vite": "^5.4.2",
-    "vitest": "^2.0.5"
+    "vitest": "^2.0.5",
+    "web-vitals": "^6.0.1"
   },
   "dependencies": {
     "axe-core": "^4.12.1"

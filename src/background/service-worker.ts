@@ -9,11 +9,21 @@ import {
 } from '../shared/messages';
 import { buildRun } from '../scoring/build-run';
 import { saveRun } from '../history/store';
+import {
+  applyThrottling, clearThrottling, type AttachFailure, type ThrottleProfile,
+} from './throttle';
 
 /**
  * MV3 service worker (PRD §11). Handles the side-effectful actions the popup
- * can't do itself: clearing site data (F8), orchestrating a Cold Run, and
- * auto-capturing the cold baseline once the reload finishes.
+ * can't do itself: clearing site data (F8, explicit user action only),
+ * orchestrating a Cold Run, and auto-capturing the cold baseline once the
+ * reload finishes.
+ *
+ * A Cold Run is a cache-bypassing hard reload and *nothing else*. It must not
+ * touch cookies or storage: the measurement target is usually a logged-in page,
+ * and signing the user out to take a reading is a worse outcome than a slightly
+ * less pristine baseline. Site data clearing lives behind the separate,
+ * confirmed "Clear" action for anyone who does want a true first-visit run.
  *
  * Holds no long-lived state — cold-run state lives in chrome.storage.session so
  * a mid-run SW termination (R3) can't lose it. The worst case for a termination
@@ -26,12 +36,17 @@ const COLD_PREFIX = 'perflens:cold:';
 const SETTLE_MS = 2500;
 
 /**
- * `armed`    — data cleared and reload issued; waiting for the load to complete.
+ * `armed`    — cache-bypassing reload issued; waiting for the load to complete.
  * `captured` — auto-capture has already stored this cold run.
  */
 interface ColdState {
   readonly armed: boolean;
   readonly captured: boolean;
+  /**
+   * Throttling profile applied for this run, so the capture can record the
+   * conditions it was taken under and the tab can be un-throttled afterwards.
+   */
+  readonly throttle?: ThrottleProfile;
 }
 
 /** Map our per-origin categories to chrome.browsingData data-type keys. */
@@ -75,10 +90,32 @@ async function clearColdState(tabId: number): Promise<void> {
   await chrome.storage.session.remove(COLD_PREFIX + tabId);
 }
 
-async function startColdRun(tabId: number, origin: string): Promise<void> {
-  await clearSiteData(origin);
-  await setColdState(tabId, { armed: true, captured: false });
+/**
+ * Arm the tab and hard-reload it. `bypassCache: true` is Chrome's hard reload:
+ * the HTTP cache is bypassed for the navigation and its subresources, and the
+ * service worker is skipped, so the bytes come from the server. Cookies,
+ * localStorage, IndexedDB and Cache Storage are deliberately left alone — the
+ * session survives the run.
+ */
+async function startColdRun(
+  tabId: number,
+  profile: ThrottleProfile = 'none',
+): Promise<{ throttled: boolean; reason?: AttachFailure }> {
+  // Throttling is applied *before* the reload so the navigation itself is
+  // throttled. Applying it after would leave TTFB and the initial paints measured
+  // at full speed and only subresources slowed — a reading that is neither
+  // throttled nor honest about it.
+  const attach = await applyThrottling(tabId, profile);
+  if (!attach.ok) {
+    // Refuse rather than silently fall back to an un-throttled run: the user asked
+    // for reproducible conditions, and quietly not providing them would put an
+    // unthrottled number under a throttled label.
+    return { throttled: false, ...(attach.reason ? { reason: attach.reason } : {}) };
+  }
+  const throttled = profile !== 'none';
+  await setColdState(tabId, { armed: true, captured: false, throttle: profile });
   await chrome.tabs.reload(tabId, { bypassCache: true });
+  return { throttled };
 }
 
 /**
@@ -98,9 +135,17 @@ async function autoCaptureCold(tabId: number): Promise<void> {
     id: crypto.randomUUID(),
     timestamp: Date.now(),
     runType: 'cold',
+    throttle: state.throttle ?? 'none',
   });
-  await saveRun(run);
-  await setColdState(tabId, { armed: false, captured: true });
+  // Only claim the capture if the write actually landed. The surface skips its
+  // own write whenever `captured` is set, so claiming a rejected run (suppressed
+  // dev-build score, still-loading page) means *nobody* stores the cold run and
+  // History stays empty however many Cold Runs the user takes.
+  const { stored } = await saveRun(run);
+  await setColdState(tabId, { armed: false, captured: stored, throttle: state.throttle ?? 'none' });
+  // The reading is taken; give the tab back to the user at full speed. Leaving it
+  // throttled would look like the site had simply become slow.
+  if (state.throttle && state.throttle !== 'none') await clearThrottling(tabId);
 }
 
 async function requestSnapshot(tabId: number): Promise<CollectorSnapshot | null> {
@@ -126,17 +171,25 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (changeInfo.status === 'complete') {
       if (state.armed) {
         // This load is the cold one: disarm, then capture once it settles.
-        await setColdState(tabId, { armed: false, captured: false });
+        await setColdState(tabId, {
+          armed: false, captured: false, throttle: state.throttle ?? 'none',
+        });
         await autoCaptureCold(tabId);
       }
       return;
     }
     // A navigation the user started — this tab is no longer the cold run.
-    if (changeInfo.status === 'loading' && !state.armed) await clearColdState(tabId);
+    if (changeInfo.status === 'loading' && !state.armed) {
+      if (state.throttle && state.throttle !== 'none') await clearThrottling(tabId);
+      await clearColdState(tabId);
+    }
   })();
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  // Detaching a debugger from a closed tab is a no-op, but a tab closed
+  // mid-throttle must not leave a dangling attachment.
+  void clearThrottling(tabId);
   void clearColdState(tabId);
 });
 
@@ -149,8 +202,12 @@ chrome.runtime.onMessage.addListener(
         );
         return true; // async
       case 'PERFLENS_COLD_RUN':
-        void startColdRun(msg.tabId, msg.origin).then(() =>
-          sendResponse({ type: 'PERFLENS_COLD_STARTED' }),
+        void startColdRun(msg.tabId, msg.throttle ?? 'none').then((result) =>
+          sendResponse({
+            type: 'PERFLENS_COLD_STARTED',
+            throttled: result.throttled,
+            ...(result.reason ? { reason: result.reason } : {}),
+          }),
         );
         return true;
       case 'PERFLENS_COLD_STATE':
@@ -161,6 +218,7 @@ chrome.runtime.onMessage.addListener(
             // screen right now is still the old, warm page.
             wasCold: !!state && !state.armed,
             captured: !!state?.captured,
+            throttle: state?.throttle ?? 'none',
           }),
         );
         return true;

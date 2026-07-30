@@ -5,10 +5,17 @@ import {
 } from './compute';
 
 /**
- * NFR-7 accuracy gate. Validates the Web Vitals math against known-correct
- * values on synthetic fixtures representing the benchmark corpus categories.
- * Tolerances mirror the PRD: ±5% for time metrics, ±0.01 for CLS.
- * This is a release-blocking test.
+ * Worked examples and edge cases for the Web Vitals math.
+ *
+ * **This is not the accuracy gate**, despite once claiming to be. Every
+ * expectation here is a value a human wrote down, so the file can only prove the
+ * code agrees with its author's reading of the spec — which is exactly how INP
+ * shipped as a plain maximum with these tests passing. The real gate is
+ * `accuracy.test.ts`, which diffs against the `web-vitals` library itself.
+ *
+ * What this file is good for: documenting intent, and pinning edge cases the
+ * differential can't easily express (null handling, unit conversion, the
+ * load-window bound on TBT, which has no web-vitals equivalent at all).
  */
 
 const within = (actual: number, expected: number, tolFrac: number): void => {
@@ -52,17 +59,42 @@ describe('NFR-7 · CLS session-window algorithm (±0.01)', () => {
 });
 
 describe('NFR-7 · TBT (observed)', () => {
+  const LOAD_END = 5000;
+
   it('sums blocking time over the 50ms threshold', () => {
     // tasks of 80, 120, 40ms → (30) + (70) + (0) = 100ms
-    expect(computeTbt([80, 120, 40])).toBe(100);
+    expect(computeTbt(
+      [{ startTime: 100, duration: 80 }, { startTime: 500, duration: 120 }, { startTime: 900, duration: 40 }],
+      LOAD_END,
+    )).toBe(100);
   });
+
   it('is 0 when no task exceeds 50ms', () => {
-    expect(computeTbt([10, 30, 49])).toBe(0);
+    expect(computeTbt(
+      [{ startTime: 10, duration: 10 }, { startTime: 40, duration: 30 }, { startTime: 90, duration: 49 }],
+      LOAD_END,
+    )).toBe(0);
+  });
+
+  it('ignores long tasks that start after the load window', () => {
+    // The reason repeat readings of an unchanged SPA used to disagree: post-load
+    // work kept inflating TBT, so the score decayed the longer the tab was open.
+    const duringLoad = [{ startTime: 400, duration: 150 }]; // 100ms blocking
+    const plusLater = [...duringLoad, { startTime: 9000, duration: 300 }];
+
+    expect(computeTbt(duringLoad, LOAD_END)).toBe(100);
+    expect(computeTbt(plusLater, LOAD_END)).toBe(100);
+  });
+
+  it('clips a task that straddles the end of the load window', () => {
+    // Starts 100ms before load ends and runs 400ms: only 100ms is in-window,
+    // which is under the 50ms-excess threshold by 50ms.
+    expect(computeTbt([{ startTime: 4900, duration: 400 }], LOAD_END)).toBe(50);
   });
 });
 
 describe('NFR-7 · INP', () => {
-  it('reports the worst real interaction latency', () => {
+  it('reports the worst real interaction latency in a short session', () => {
     const { value, count } = computeInp([
       { interactionId: 1, duration: 90 },
       { interactionId: 2, duration: 210 },
@@ -71,8 +103,47 @@ describe('NFR-7 · INP', () => {
     expect(value).toBe(210);
     expect(count).toBe(2);
   });
+
+  it('groups event entries by interactionId and takes the longest per group', () => {
+    // One click emits pointerdown, pointerup and click. The interaction's
+    // latency is the longest of them — counting them separately inflated the
+    // interaction count and skewed the percentile pick.
+    const { value, count } = computeInp([
+      { interactionId: 7, duration: 40 },
+      { interactionId: 7, duration: 180 },
+      { interactionId: 7, duration: 96 },
+    ]);
+    expect(value).toBe(180);
+    expect(count).toBe(1);
+  });
+
+  it('discards outliers once a session is long enough (98th percentile)', () => {
+    // 60 interactions: one 3s stall plus 59 fast ones. The max would report
+    // 3000ms; INP reports the second-worst, because a single accidental stall
+    // is not what the session felt like.
+    const interactions = [
+      { interactionId: 1, duration: 3000 },
+      { interactionId: 2, duration: 240 },
+      ...Array.from({ length: 58 }, (_, i) => ({ interactionId: i + 3, duration: 50 })),
+    ];
+    const { value, count } = computeInp(interactions);
+    expect(count).toBe(60);
+    expect(value).toBe(240);
+  });
+
+  it('never indexes past the end of the interaction list', () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({
+      interactionId: i + 1,
+      duration: 1000 - i,
+    }));
+    const { value } = computeInp(many);
+    // floor(1000/50) = 20, capped at web-vitals' 10-interaction memory → index 9.
+    expect(value).toBe(991);
+  });
+
   it('is null with no interactions (drives provisional)', () => {
     expect(computeInp([]).value).toBeNull();
+    expect(computeInp([{ interactionId: 0, duration: 500 }]).value).toBeNull();
   });
 });
 
@@ -95,6 +166,14 @@ describe('NFR-7 · Navigation Timing + TTFB (±5%)', () => {
   };
   it('derives TTFB from responseStart', () => {
     within(computeTtfb(nav)!, 172, 0.05);
+  });
+  it('rebases TTFB on activationStart for a prerendered page', () => {
+    // A prerendered page fetched at t=172 but was only shown at t=150, so the
+    // user waited 22ms, not 172ms. Ignoring this flatters prerendering.
+    within(computeTtfb({ ...nav, activationStart: 150 })!, 22, 0.05);
+  });
+  it('never reports a negative TTFB when activation preceded the response', () => {
+    expect(computeTtfb({ ...nav, activationStart: 500 })).toBe(0);
   });
   it('breaks down the connection phases', () => {
     const t = computeNavTiming(nav);

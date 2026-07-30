@@ -12,7 +12,7 @@ export default defineManifest({
   name: 'PerfLens',
   version: pkg.version,
   description:
-    'Real-session performance observer. Reads page timing locally and sends nothing anywhere.',
+    'Real-session performance observer. Reads page timing locally; sends nothing anywhere unless you switch on the CrUX field-data comparison.',
   minimum_chrome_version: '116',
 
   action: {
@@ -47,6 +47,16 @@ export default defineManifest({
       world: 'MAIN',
       all_frames: false,
     },
+    // MAIN-world soft-navigation hook. Must be MAIN (the isolated world has its
+    // own `history`, so a patch there is invisible to the page's router) and
+    // must be document_start (the hook has to beat the router to it).
+    {
+      matches: ['http://*/*', 'https://*/*'],
+      js: ['src/collector/nav-probe.ts'],
+      run_at: 'document_start',
+      world: 'MAIN',
+      all_frames: false,
+    },
   ],
 
   /**
@@ -56,7 +66,23 @@ export default defineManifest({
    * activeTab grant needs a user gesture on the action — which a panel click is
    * not. So it would be dead weight that still reads as a requested permission.
    */
-  permissions: ['scripting', 'storage', 'browsingData'],
+  /**
+   * `debugger` powers throttled Cold Runs (CPU + network emulation over CDP),
+   * which is the only way to make a reading reproducible across machines.
+   *
+   * It is listed here and not in `optional_permissions` because Chrome forbids
+   * that: `debugger` is on the list of permissions that cannot be optional, and
+   * declaring it there makes Chrome drop it silently ("Permission 'debugger'
+   * cannot be listed as optional. This permission will be omitted.") — leaving
+   * `chrome.debugger` undefined and throttling permanently broken.
+   *
+   * So the cost is real and unavoidable: every install shows the debugger warning,
+   * including for the majority who never throttle. PerfLens still gates the
+   * capability behind an explicit per-run choice and never attaches unless the
+   * user picks a throttled profile, but the install prompt cannot be made to
+   * reflect that.
+   */
+  permissions: ['scripting', 'storage', 'browsingData', 'debugger'],
 
   // Broad host access is required for a document_start collector on arbitrary
   // pages. Justified with a plain-language privacy statement in the store

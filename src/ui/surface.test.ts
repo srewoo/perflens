@@ -92,13 +92,148 @@ describe('cold runs', () => {
     expect(root.textContent).toContain('PerfLens Score');
   });
 
-  it('asks the service worker to start the cold run', async () => {
+  it('offers the throttling choice before starting, and does not measure yet', async () => {
     mount();
     await settle();
     root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
     await settle();
-    expect(mock.runtimeMessages.some((m) => m.type === 'PERFLENS_COLD_RUN')).toBe(true);
+
+    expect(root.textContent).toContain('This machine, as it is');
+    expect(root.textContent).toContain('Slow 4G');
+    expect(mock.runtimeMessages.some((m) => m.type === 'PERFLENS_COLD_RUN')).toBe(false);
+  });
+
+  it('asks the service worker to start an un-throttled cold run', async () => {
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
+    await settle();
+    root.querySelector<HTMLElement>('[data-throttle="none"]')?.click();
+    await settle();
+
+    const msg = mock.runtimeMessages.find((m) => m.type === 'PERFLENS_COLD_RUN');
+    expect(msg).toMatchObject({ throttle: 'none' });
     expect(root.textContent).toContain('Starting Cold Run');
+  });
+
+  it('passes the chosen throttling profile through to the service worker', async () => {
+    // Chrome forbids `debugger` as an optional permission, so there is no
+    // permission request to make: the profile the user picks *is* the consent, and
+    // nothing attaches unless they pick a throttled one.
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
+    await settle();
+    root.querySelector<HTMLElement>('[data-throttle="slow-4g-4x"]')?.click();
+    await settle();
+
+    expect(mock.runtimeMessages.find((m) => m.type === 'PERFLENS_COLD_RUN'))
+      .toMatchObject({ throttle: 'slow-4g-4x' });
+    expect(root.textContent).toContain('Starting Cold Run');
+  });
+
+  it('warns about the debugger banner before the user commits', async () => {
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
+    await settle();
+    expect(root.textContent).toContain('debugging this browser');
+    expect(root.textContent).toContain('cannot run');
+  });
+
+  it('explains a DevTools conflict instead of silently running unthrottled', async () => {
+    mock.throttleGranted = false;
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
+    await settle();
+    root.querySelector<HTMLElement>('[data-throttle="slow-4g-4x"]')?.click();
+    await settle();
+
+    expect(root.textContent).toContain('nothing was measured');
+  });
+});
+
+describe('manual re-read', () => {
+  it('re-reads the collector and shows the values it read', async () => {
+    mount();
+    await settle();
+    const before = mock.tabMessages.length;
+
+    mock.snapshot = snapshot({ lcp: 4.8, cls: 0.3 });
+    root.querySelector<HTMLElement>('[data-action="refresh"]')?.click();
+    await settle();
+
+    expect(mock.tabMessages.length).toBeGreaterThan(before);
+    expect(root.textContent).toContain('4.80');
+  });
+
+  it('spins the icon while re-reading, then stops', async () => {
+    // The read is faster than the eye and the surface already polls every
+    // second, so the spinner is the only thing that tells the user the click
+    // landed. Without it the button reads as dead.
+    vi.useFakeTimers();
+    mount();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(root.querySelector('[data-action="refresh"].spin')).toBeNull();
+
+    root.querySelector<HTMLElement>('[data-action="refresh"]')?.click();
+    await settle();
+    expect(root.querySelector('[data-action="refresh"].spin')).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(600);
+    await settle();
+    expect(root.querySelector('[data-action="refresh"].spin')).toBeNull();
+  });
+});
+
+describe('live re-render keeps the state the user owns', () => {
+  it('leaves an expanded section expanded across a live tick', async () => {
+    // It used to collapse within a second of being opened: the 1s tick replaced
+    // root.innerHTML wholesale, so Navigation timing could not be read at all.
+    vi.useFakeTimers();
+    mount();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+
+    const navTiming = root.querySelector<HTMLDetailsElement>('details[data-key="nav-timing"]');
+    expect(navTiming).not.toBeNull();
+    expect(navTiming!.open).toBe(false);
+    navTiming!.open = true;
+
+    mock.snapshot = snapshot({ cls: 0.2 }); // force a changed render
+    await vi.advanceTimersByTimeAsync(1100);
+    await settle();
+
+    expect(root.querySelector<HTMLDetailsElement>('details[data-key="nav-timing"]')!.open).toBe(true);
+  });
+
+  it('does not touch the DOM when nothing changed', async () => {
+    vi.useFakeTimers();
+    mount();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+
+    const before = root.firstElementChild;
+    await vi.advanceTimersByTimeAsync(1100); // identical snapshot
+    await settle();
+
+    // Same nodes, not rebuilt — so scroll position and selection survive.
+    expect(root.firstElementChild).toBe(before);
+  });
+
+  it('still swaps the surface for an overlay', async () => {
+    // Guard on the skip-identical optimisation: overlays must never be stranded.
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="history"]')?.click();
+    await settle();
+    expect(root.textContent).toContain('History');
+
+    root.querySelector<HTMLElement>('[data-action="back"]')?.click();
+    await settle();
+    expect(root.textContent).toContain('PerfLens Score');
   });
 });
 
@@ -145,6 +280,159 @@ describe('live refresh', () => {
       await settle();
     }
     expect(storedRuns()).toHaveLength(1);
+  });
+});
+
+describe('CrUX field data (opt-in)', () => {
+  /** Whatever the surface passed to fetch, or null if it never called it. */
+  function fetchCalls(): [string, RequestInit][] {
+    const f = globalThis.fetch as unknown as { mock?: { calls: [string, RequestInit][] } };
+    return f.mock?.calls ?? [];
+  }
+
+  beforeEach(() => {
+    globalThis.fetch = vi.fn(async () =>
+      ({
+        status: 200,
+        ok: true,
+        json: async () => ({
+          record: {
+            metrics: {
+              largest_contentful_paint: {
+                percentiles: { p75: 3200 },
+                histogram: [{ density: 0.6 }, { density: 0.25 }, { density: 0.15 }],
+              },
+            },
+          },
+        }),
+      }) as unknown as Response,
+    ) as unknown as typeof fetch;
+  });
+
+  it('makes no network request at all by default', async () => {
+    mount();
+    await settle();
+    expect(fetchCalls()).toHaveLength(0);
+    expect(root.textContent).not.toContain('Real-user field data');
+  });
+
+  it('does not look anything up on consent alone, without a key', async () => {
+    mock.local['perflens:field:consent'] = true;
+    mount();
+    await settle();
+    expect(fetchCalls()).toHaveLength(0);
+  });
+
+  it('fetches and shows field data once consent and a key are stored', async () => {
+    mock.local['perflens:field:consent'] = true;
+    mock.local['perflens:field:key'] = 'KEY';
+    mount();
+    await settle();
+
+    // Two requests: the current p75 and the 25-week history, in parallel.
+    expect(fetchCalls()).toHaveLength(2);
+    const urls = fetchCalls().map(([u]) => u);
+    expect(urls.some((u) => u.includes('queryRecord'))).toBe(true);
+    expect(urls.some((u) => u.includes('queryHistoryRecord'))).toBe(true);
+    expect(root.textContent).toContain('Real-user field data');
+    expect(root.textContent).toContain('3.20s');
+  });
+
+  it('sends the origin only — never the path, query or fragment', async () => {
+    // The privacy promise lives or dies here, so the fixture carries a path, a
+    // query and a fragment that would all be disclosive.
+    mock.snapshot = snapshot({ url: 'https://acme.com/recordings/42?token=s3cret#notes' });
+    mock.local['perflens:field:consent'] = true;
+    mock.local['perflens:field:key'] = 'KEY';
+    mount();
+    await settle();
+
+    const [, init] = fetchCalls()[0] ?? [];
+    const body = init?.body as string;
+    expect(JSON.parse(body)).toEqual({ origin: 'https://acme.com' });
+    for (const secret of ['recordings', '42', 's3cret', 'notes', 'token']) {
+      expect(body).not.toContain(secret);
+    }
+  });
+
+  it('does not re-fetch on every live tick', async () => {
+    // The surface re-reads every second; a request on that cadence would burn
+    // the user's CrUX quota in minutes.
+    vi.useFakeTimers();
+    mock.local['perflens:field:consent'] = true;
+    mock.local['perflens:field:key'] = 'KEY';
+    mount();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(fetchCalls()).toHaveLength(2);
+
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(1100);
+      await settle();
+    }
+    expect(fetchCalls()).toHaveLength(2);
+  });
+
+  it('refuses to store consent when the key field is left empty', async () => {
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="settings"]')?.click();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="field-enable"]')?.click();
+    await settle();
+    expect(root.textContent).toContain('Send this origin to Google?');
+
+    root.querySelector<HTMLElement>('[data-action="field-consent-accept"]')?.click();
+    await settle();
+
+    expect(root.textContent).toContain('A CrUX API key is required');
+    expect(mock.local['perflens:field:consent']).toBeUndefined();
+    expect(fetchCalls()).toHaveLength(0);
+  });
+
+  it('stores consent and key together when the dialog is completed', async () => {
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="settings"]')?.click();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="field-enable"]')?.click();
+    await settle();
+
+    const input = root.querySelector<HTMLInputElement>('#crux-key');
+    expect(input).not.toBeNull();
+    input!.value = 'my-key';
+    root.querySelector<HTMLElement>('[data-action="field-consent-accept"]')?.click();
+    await settle();
+
+    expect(mock.local['perflens:field:consent']).toBe(true);
+    expect(mock.local['perflens:field:key']).toBe('my-key');
+  });
+
+  it('forgets the key when the user turns field data off', async () => {
+    mock.local['perflens:field:consent'] = true;
+    mock.local['perflens:field:key'] = 'KEY';
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="settings"]')?.click();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="field-disable"]')?.click();
+    await settle();
+
+    expect(mock.local['perflens:field:consent']).toBeUndefined();
+    expect(mock.local['perflens:field:key']).toBeUndefined();
+  });
+
+  it('keeps the local reading when the lookup fails', async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    mock.local['perflens:field:consent'] = true;
+    mock.local['perflens:field:key'] = 'KEY';
+    mount();
+    await settle();
+
+    expect(root.textContent).toContain('PerfLens Score');
+    expect(root.textContent).toContain("Couldn't reach CrUX");
   });
 });
 

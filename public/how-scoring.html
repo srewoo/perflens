@@ -29,33 +29,62 @@
       <p class="sub">A real-session measurement, not a lab audit.</p>
 
       <div class="callout">
-        <b>PerfLens is not Lighthouse.</b> It measures the page as it behaves right now on
-        <em>your</em> device, network, and cache state — not a simulated median mobile user.
-        The same page can legitimately score differently in each tool. That's why every score
-        carries a run-context chip.
+        <b>PerfLens is not Lighthouse.</b> The scoring <em>curve</em> is now the same one, so a
+        given metric value earns the same sub-score in both. What differs is the measurement: PerfLens
+        reads the page as it behaves right now on <em>your</em> device, network and cache state, with
+        no CPU or network throttling, while Lighthouse simulates a median mobile user. Expect
+        PerfLens to read higher on a fast machine — especially TBT. That's why every score carries a
+        run-context chip, and why the two numbers should never be filed as disagreeing.
       </div>
 
       <h2>The Performance score</h2>
-      <p>The 0–100 Performance score is a weighted blend of five Web Vitals. Each metric scores
-        100 at or below its "good" threshold, 0 at or above its "poor" threshold, and in between
-        it interpolates <b>in log space</b> — the position within the band is measured on
-        <span class="mono">ln(value)</span>, because these metrics are distributed
-        log-normally — then eased with an exponent of 1.5 so scores fall off gently near "good"
-        and steeply near "poor".</p>
+      <p>The 0–100 Performance score is a weighted blend of five Web Vitals. Each metric's
+        sub-score is <b>its position in the distribution of that metric across real websites</b>,
+        which is log-normal. A sub-score of 90 means "as fast as the fastest 10% of the web"; 50
+        means "the median site". The curve is defined by those two points, and the parameters come
+        from HTTP Archive data — the same ones Lighthouse uses, baked in at build time. Nothing is
+        fetched to compute a score.</p>
       <div class="callout mono" style="font-size:12.5px">
-        t = (ln(value) − ln(good)) / (ln(poor) − ln(good))<br />
-        metric score = (1 − t<sup>1.5</sup>) × 100
+        σ = |ln(p10 / median)| / (√2 · 0.9062)<br />
+        metric score = erfc( (ln(value) − ln(median)) / (√2 · σ) ) / 2 × 100
       </div>
+      <p>Because the scale is a population, not a pair of hand-picked anchors, <b>reaching the
+        "good" band scores 90, not 100</b> — "good" is the entry price, not perfection. And a
+        metric far past "poor" keeps falling instead of flooring at 0, so the score can still tell
+        bad apart from disastrous.</p>
       <table>
-        <thead><tr><th>Metric</th><th>Weight</th><th>Good (100)</th><th>Poor (0)</th></tr></thead>
+        <thead><tr><th>Metric</th><th>Weight</th><th>Scores 90</th><th>Scores 50</th></tr></thead>
         <tbody>
-          <tr><td>LCP</td><td class="num">30%</td><td class="num">≤ 2.5s</td><td class="num">&gt; 4.0s</td></tr>
-          <tr><td>INP</td><td class="num">25%</td><td class="num">≤ 200ms</td><td class="num">&gt; 500ms</td></tr>
-          <tr><td>CLS</td><td class="num">20%</td><td class="num">≤ 0.10</td><td class="num">&gt; 0.25</td></tr>
-          <tr><td>TBT (observed)</td><td class="num">15%</td><td class="num">≤ 200ms</td><td class="num">&gt; 600ms</td></tr>
-          <tr><td>FCP</td><td class="num">10%</td><td class="num">≤ 1.8s</td><td class="num">&gt; 3.0s</td></tr>
+          <tr><td>LCP</td><td class="num">30%</td><td class="num">2.5s</td><td class="num">4.0s</td></tr>
+          <tr><td>INP</td><td class="num">25%</td><td class="num">200ms</td><td class="num">500ms</td></tr>
+          <tr><td>CLS</td><td class="num">20%</td><td class="num">0.10</td><td class="num">0.25</td></tr>
+          <tr><td>TBT (observed)</td><td class="num">15%</td><td class="num">200ms</td><td class="num">1200ms</td></tr>
+          <tr><td>FCP</td><td class="num">10%</td><td class="num">1.8s</td><td class="num">3.0s</td></tr>
         </tbody>
       </table>
+      <p>The coloured band chip next to each metric is a separate thing: it uses the official Web
+        Vitals good / needs-improvement / poor boundaries, which is why a metric can show a green
+        chip and still contribute a sub-score of 90 rather than 100.</p>
+
+      <h2>Why two readings of the same page can differ</h2>
+      <p>PerfLens measures the session you are actually in, so some movement between readings
+        is the measurement working, not failing. Three things move:</p>
+      <ul>
+        <li><b>CLS accumulates.</b> Every layout shift for as long as the page stays open counts
+          towards the worst 5-second session window. A page read after 60s of scrolling can score
+          lower than the same page read at 5s. The <span class="mono">Window</span> chip shows how
+          long the reading covers — compare readings with similar windows.</li>
+        <li><b>INP changes the formula.</b> Before your first interaction there is no INP, so the
+          score is <span class="mono">provisional</span> and INP's 25% is spread over the other
+          metrics. After you interact, INP joins at full weight. A provisional and a
+          non-provisional score are different calculations, and moving between them can shift the
+          number by 15–20 points with nothing about the page having changed.</li>
+        <li><b>TBT is fixed at load.</b> Total Blocking Time counts only long tasks inside the
+          load window, so it does not drift upwards while a busy single-page app keeps working.</li>
+      </ul>
+      <p>What should <em>not</em> move is anything already final: LCP (fixed at your first
+        interaction), FCP, TTFB and TBT. If those change between two readings of one page load,
+        that is a bug — please report it.</p>
 
       <h2>The provisional score</h2>
       <p>INP needs a real interaction. On a freshly loaded page there isn't one yet, so INP's
@@ -82,11 +111,96 @@
       <p>Performance, Accessibility, Best Practices, and SEO are scored independently, each with a
         confidence label. There is deliberately <b>no single averaged site grade</b> — averaging a
         high-confidence performance score with a shallow SEO check produces a meaningless number.</p>
-      <p>Best Practices is 12 fixed checks and SEO (basic) is 4. Both are pass rates over the
-        checks that can actually be verified here: anything unverifiable (response headers outside
-        the DevTools panel, for instance) is marked <span class="mono">unknown</span> and left out
-        of the denominator rather than counted as a pass. Click either score in PerfLens to see
-        every check and why it passed, failed, or couldn't be run.</p>
+      <p>Best Practices is 25 fixed checks and SEO (basic) is 13. Both are pass rates over the
+        checks that can actually be verified here: anything unverifiable is marked
+        <span class="mono">unknown</span> and left out of the denominator rather than counted as a
+        pass. Click either score in PerfLens to see every check and why it passed, failed, or
+        couldn't be run.</p>
+      <p>Five of the Best Practices checks read security response headers — HSTS, nosniff, framing
+        protection, <span class="mono">Referrer-Policy</span> and CSP — and Chrome only exposes
+        response headers to a DevTools extension. In the popup those five are
+        <span class="mono">unknown</span>; open <b>DevTools → PerfLens</b> and they resolve. This is
+        why the same page can show a different Best Practices score in the two surfaces: the
+        denominator is genuinely different, because the panel can verify more.</p>
+
+      <h2>One reading is not the score</h2>
+      <p>Because PerfLens measures a real session rather than a controlled one, a single reading is a
+        sample, not a verdict — Lighthouse recommends a median of five runs for exactly the same
+        reason. Once three or more comparable runs are stored for a URL, the History view leads with
+        the <b>median and the interquartile range</b> instead of the latest number, and warns you when
+        the runs disagree too much for any one of them to be quoted. Medians throughout, never means:
+        one cold-cache outlier should not move the summary.</p>
+      <p>Runs are only pooled when they are genuinely alike — same cache state, same navigation type,
+        same provisional status, same scoring version. Mixed conditions are never averaged together.</p>
+
+      <h2>Main-thread blocking, by script</h2>
+      <p>TBT tells you the main thread was blocked; it cannot tell you by what. Chrome's Long Animation
+        Frame API can, so where it is available PerfLens lists how long each script spent running
+        inside frames that blocked for more than 50ms, and what invoked it. The figure shown is the
+        time each script <em>actually ran</em> — never a guess at which script "caused" a slow frame,
+        because there is no reliable way to apportion that. Unattributable executions are listed as
+        such rather than dropped, so the numbers still add up.</p>
+
+      <h2>Throttling: making a reading reproducible</h2>
+      <p>By default PerfLens measures the machine you are actually using. That is the honest answer
+        to "is this fast for me?", but it is not comparable with a reading taken on different
+        hardware — and it is why TBT tends to look better here than in Lighthouse, whose 200ms/1200ms
+        anchors were fitted to a throttled mid-tier mobile CPU.</p>
+      <p>A <b>Cold Run</b> can instead apply Lighthouse's own CPU and network profiles (Slow 4G with
+        a 4× CPU slowdown, or Fast 4G with 2×). That makes the reading reproducible across machines
+        and puts it on the same footing as the scoring curve. It costs the
+        <span class="mono">debugger</span> permission, and Chrome shows a "being debugged" banner while
+        the reading is taken. Throttling is removed as soon as the run finishes.</p>
+      <p>Chrome does not allow <span class="mono">debugger</span> to be requested on demand — it is
+        granted at install or not at all — so the install prompt mentions it even if you never
+        throttle. PerfLens only ever attaches when you explicitly pick a throttled profile, and
+        detaches the moment the reading is taken.</p>
+      <p>A throttled run is only ever compared with another run on the <em>same</em> profile. If
+        throttling cannot be set up — most often because DevTools is already attached to that tab,
+        and Chrome allows only one debugger per tab — PerfLens measures nothing rather than quietly
+        giving you an un-throttled number under a throttled label.</p>
+
+      <h2>Real-user field data (optional, off by default)</h2>
+      <p>Everything above measures <em>your</em> session. The Chrome UX Report measures the 75th
+        percentile of <em>real Chrome users</em> on an origin over 28 days, which is the only way to
+        know whether something is slow for the people who actually use it.</p>
+      <p>This is the one feature that makes a network request, so it is off until you switch it on, it
+        needs your own CrUX API key, and enabling it requires confirming a dialog that states exactly
+        what is sent: by default <b>the page's origin — scheme and host — and nothing else</b>. Not
+        the path, query or fragment; not your score, metrics, page content or identity. Turning it off
+        again also discards the key.</p>
+      <p>Two controls sit on the field panel. <b>Phone / Desktop / All</b> splits the population by
+        form factor, which routinely changes the story — a site can look acceptable combined while
+        phones sit a whole band worse. <b>This URL</b> switches from origin scope to the exact page;
+        it sends strictly more to Google, so it is a separate deliberate click, and URL-level data is
+        much rarer than origin-level because CrUX only publishes pages with enough traffic of their
+        own. Alongside them is a <b>25-week trend</b> of the field p75, because a single number says
+        whether a site is slow and only the trend says whether it is getting worse. Note that TBT has no field equivalent, and that many origins —
+        internal, staging, or simply quiet — have no CrUX data at all, which says nothing about how
+        fast they are.</p>
+
+      <h3 style="font-size:14px;margin:22px 0 8px">Getting a CrUX API key</h3>
+      <p>The key is free, needs no billing details, and takes a couple of minutes. PerfLens ships no
+        key of its own — a key bundled into an extension is a published secret, and it would let the
+        feature switch itself on without you asking.</p>
+      <ol>
+        <li>Open the
+          <a href="https://console.cloud.google.com/apis/library/chromeuxreport.googleapis.com" target="_blank" rel="noopener">Chrome UX Report API page</a>
+          in the Google Cloud console and sign in.</li>
+        <li>Pick a project from the selector at the top, or create one — any project works.</li>
+        <li>Press <b>Enable</b>. If it already reads "Manage", it is enabled.</li>
+        <li>Go to
+          <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">APIs &amp; Services → Credentials</a>
+          and choose <b>Create credentials → API key</b>.</li>
+        <li>Copy the key, then paste it into PerfLens's consent dialog
+          (<b>Settings → Real-user field data → Set up field data…</b>).</li>
+        <li><b>Recommended:</b> press <b>Edit API key</b> and under <i>API restrictions</i> limit it to
+          the Chrome UX Report API, so a leaked key can do nothing else.</li>
+      </ol>
+      <p>The quota is generous for this use: PerfLens looks an origin up at most once per surface
+        session, not once per reading, so the per-second re-reads cost nothing. If the quota does run
+        out, the reading itself is unaffected — only the field comparison is. Full reference:
+        <a href="https://developer.chrome.com/docs/crux/api" target="_blank" rel="noopener">CrUX API documentation</a>.</p>
 
       <h2>Honest gaps</h2>
       <p>Any metric that can't be measured shows <span class="mono">—</span> with the reason

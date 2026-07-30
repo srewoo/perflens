@@ -12,6 +12,28 @@ const byUrl = new Map<string, HeaderInfo>();
 /** Redirect target → source, so a chain can be walked back to its origin. */
 const redirectedFrom = new Map<string, string>();
 
+/**
+ * Security headers from the **main document** response only.
+ *
+ * These are document-scoped by definition: an HSTS or X-Frame-Options header on a
+ * cached image says nothing about whether the page is protected, and folding
+ * subresources in would let one well-configured CDN asset mark the whole page as
+ * passing. Only the first non-redirect HTML response counts — that is the
+ * navigation.
+ */
+interface SecurityHeaders {
+  readonly hsts: boolean;
+  readonly noSniff: boolean;
+  readonly frameProtection: boolean;
+  readonly referrerPolicy: boolean;
+  readonly csp: boolean;
+  readonly cspUnsafe: boolean;
+  readonly cookiesHardened: boolean;
+  readonly versionLeak: boolean;
+  readonly noStore: boolean;
+}
+let documentSecurity: SecurityHeaders | null = null;
+
 export function startHeaderCapture(): void {
   chrome.devtools.network.onRequestFinished.addListener((req) => {
     const headers = req.response.headers ?? [];
@@ -28,11 +50,38 @@ export function startHeaderCapture(): void {
       }
     }
 
+    const mime = req.response.content?.mimeType ?? null;
+    const isRedirect = status !== null && status >= 300 && status < 400;
+    if (!documentSecurity && !isRedirect && mime !== null && mime.includes('html')) {
+      const csp = headerValue(headers, 'content-security-policy');
+      const cache = (headerValue(headers, 'cache-control') ?? '').toLowerCase();
+      documentSecurity = {
+        hsts: headerValue(headers, 'strict-transport-security') !== null,
+        noSniff: (headerValue(headers, 'x-content-type-options') ?? '')
+          .toLowerCase()
+          .includes('nosniff'),
+        // Either mechanism is a real defence, and CSP's is the modern one.
+        frameProtection:
+          headerValue(headers, 'x-frame-options') !== null ||
+          (csp ?? '').includes('frame-ancestors'),
+        referrerPolicy: headerValue(headers, 'referrer-policy') !== null,
+        csp: csp !== null,
+        // A CSP that permits unsafe-inline gives up most of what it was added for,
+        // which is worth distinguishing from having no CSP at all.
+        cspUnsafe: /unsafe-inline|unsafe-eval/i.test(csp ?? ''),
+        cookiesHardened: cookiesHardened(headers),
+        versionLeak: leaksVersion(headers),
+        // `no-store` on the document disables the back/forward cache outright,
+        // which turns every back navigation into a full reload.
+        noStore: cache.includes('no-store'),
+      };
+    }
+
     byUrl.set(url, {
       compression: headerValue(headers, 'content-encoding'),
       cacheControl: headerValue(headers, 'cache-control'),
       status,
-      mime: req.response.content?.mimeType ?? null,
+      mime,
       redirectHops: 0, // resolved in headerMap(), once the whole chain is known
     });
   });
@@ -80,14 +129,48 @@ export function collectHeaderFacts(): HeaderFacts | undefined {
       if (info.cacheControl && /max-age|immutable/.test(info.cacheControl)) cache = true;
     }
   }
-  if (!anyText && !anyStatic) return undefined;
-  return { compressionPresent: compression, cacheHeadersPresent: cache };
+  if (!anyText && !anyStatic && !documentSecurity) return undefined;
+  return {
+    compressionPresent: compression,
+    cacheHeadersPresent: cache,
+    // Spread only when the document response was actually seen. Omitting the keys
+    // leaves those checks `unknown` rather than reporting a page with no headers
+    // as a page that failed five security checks.
+    ...(documentSecurity ?? {}),
+  };
 }
 
-function headerValue(
-  headers: chrome.devtools.network.HAREntry['response']['headers'],
-  name: string,
-): string | null {
+/**
+ * Every `Set-Cookie` on the document response carries Secure, HttpOnly and
+ * SameSite.
+ *
+ * All of them, not any: one unhardened session cookie is the whole exposure, so
+ * an "any" reading would pass a page that is not protected. A response that sets
+ * no cookies passes — there is nothing to harden.
+ */
+function cookiesHardened(headers: HeaderList): boolean {
+  const cookies = headers.filter((h) => h.name.toLowerCase() === 'set-cookie');
+  return cookies.every((c) => {
+    const v = c.value.toLowerCase();
+    return v.includes('secure') && v.includes('httponly') && v.includes('samesite');
+  });
+}
+
+/** Headers that hand an attacker the exact software version to look up. */
+function leaksVersion(headers: HeaderList): boolean {
+  for (const h of headers) {
+    const name = h.name.toLowerCase();
+    if (name !== 'server' && name !== 'x-powered-by' && name !== 'x-aspnet-version') continue;
+    // A bare product name is fine; a version number is the recon.
+    if (/\d+\.\d+/.test(h.value)) return true;
+    if (name === 'x-aspnet-version' || name === 'x-powered-by') return true;
+  }
+  return false;
+}
+
+type HeaderList = chrome.devtools.network.HAREntry['response']['headers'];
+
+function headerValue(headers: HeaderList, name: string): string | null {
   const h = headers.find((x) => x.name.toLowerCase() === name);
   return h ? h.value : null;
 }

@@ -30,19 +30,31 @@ export async function getRuns(url: string): Promise<PerfRun[]> {
   return (got[key] as PerfRun[] | undefined) ?? [];
 }
 
-/** Persist a run if eligible; returns the updated per-URL list (newest first). */
-export async function saveRun(run: PerfRun): Promise<PerfRun[]> {
+export interface SaveResult {
+  /** The per-URL list after the attempt (newest first). */
+  readonly runs: PerfRun[];
+  /**
+   * False when the history policy rejected the run — a suppressed (dev-build)
+   * score, a still-loading page, or a duplicate passive read. Callers must not
+   * assume a write happened: the Cold Run handshake hands ownership of the write
+   * to whoever actually performed it.
+   */
+  readonly stored: boolean;
+}
+
+/** Persist a run if eligible. */
+export async function saveRun(run: PerfRun): Promise<SaveResult> {
   const key = keyFor(run.url);
   const existing = await getRuns(run.url);
   // The newest stored run gates duplicate passive writes (policy.shouldStore).
-  if (!shouldStore(run, existing[0])) return existing;
+  if (!shouldStore(run, existing[0])) return { runs: existing, stored: false };
 
   const list = pushCapped(existing, trimToBudget(run));
   await chrome.storage.local.set({ [key]: list });
 
   await updateIndex(run.url, byteLength(list), run.timestamp);
   await enforceGlobalBudget();
-  return list;
+  return { runs: list, stored: true };
 }
 
 export async function clearUrl(url: string): Promise<void> {

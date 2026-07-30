@@ -168,7 +168,7 @@ PerfLens
 
 ## Summary (132 chars max)
 
-Real-session performance observer. Reads page timing locally, explains the score, and sends nothing anywhere.
+Real-session performance observer. Reads page timing locally and explains the score. No uploads unless you opt in.
 
 ## Category
 
@@ -185,9 +185,21 @@ no synthetic run, no lab throttling, no account.
 - Explains every finding in plain language, and shows exactly how the score was
   computed.
 - Detects the framework and build setup of the page so the advice fits the stack.
+- Attributes main-thread blocking to the individual scripts responsible.
+- 38 pass/fail checks across Best Practices and SEO, each with its evidence.
+- Optional CPU and network throttling, so a reading is reproducible on any machine.
+- Summarises repeated runs as a median with its spread, so one noisy reading is
+  never mistaken for the truth.
 
 **Privacy:** every measurement stays on your machine. PerfLens has no server, no
-analytics, and no network calls of its own. Nothing is uploaded, ever.
+analytics, and no telemetry, and by default it makes no network requests at all.
+
+The single exception is opt-in and off by default: the **real-user field data**
+comparison looks a page up in Google's public Chrome UX Report. Switching it on
+requires your own CrUX API key and an explicit confirmation that states exactly
+what is sent — the page's **origin only** (scheme and host), never the path,
+query, fragment, your score, your metrics, or anything about the page content.
+Turning it off again also discards the stored key.
 
 ## Permission justifications
 
@@ -195,8 +207,9 @@ analytics, and no network calls of its own. Nothing is uploaded, ever.
 | --- | --- |
 | \`scripting\` | Injects the bundled axe-core accessibility scan into the page when you ask for one. The file ships in the package; nothing is fetched. |
 | \`storage\` | Saves your settings and recent runs locally (\`storage.local\`) and per-tab cold-run state (\`storage.session\`). |
-| \`browsingData\` | Clears **site data for the one origin you are measuring** — cookies, localStorage, IndexedDB, Cache Storage, service workers, filesystems — so a cold-start run is comparable to a first visit. Scoped with \`origins\`, never a global wipe. The HTTP disk cache cannot be cleared per-origin, so the reload bypasses it instead. |
-| \`host_permissions\` (\`http://*/*\`, \`https://*/*\`) | The collector must start at \`document_start\` on whichever page you measure; metrics like LCP cannot be recovered if it starts later. The DevTools panel also reads the inspected tab and injects the scan without a user gesture, which \`activeTab\` cannot cover. No host is contacted. |
+| \`debugger\` | Used **only** when you explicitly choose a *throttled* Cold Run, to set CPU and network emulation over the DevTools Protocol so the reading is reproducible on other hardware. PerfLens attaches for the duration of that one reading — Chrome shows its own "being debugged" banner throughout — and detaches immediately after. It is never attached for an ordinary reading, and never used to read page content, inject code, or intercept requests. Chrome does not permit \`debugger\` to be an optional permission, so it must be granted at install even though most readings never use it. |
+| \`browsingData\` | Used **only** by the explicit "Clear site data" button you press, and only for the one origin you are measuring — cookies, localStorage, IndexedDB, Cache Storage, service workers, filesystems. Scoped with \`origins\`, never a global wipe. Cold Run does **not** use it: a Cold Run is a cache-bypassing hard reload, so your cookies and sign-in survive it. |
+| \`host_permissions\` (\`http://*/*\`, \`https://*/*\`) | The collector must start at \`document_start\` on whichever page you measure; metrics like LCP cannot be recovered if it starts later. The DevTools panel also reads the inspected tab and injects the scan without a user gesture, which \`activeTab\` cannot cover. No host is contacted unless you switch on the CrUX field-data comparison, which then reaches \`chromeuxreport.googleapis.com\` and nothing else. |
 
 \`activeTab\` and \`tabs\` are deliberately **not** requested: the broad host access
 above already covers every call site, and restricted pages are detected from a

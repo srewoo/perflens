@@ -13,6 +13,7 @@ import { analyzeResources } from './resources';
 import { deriveFindings } from './findings';
 import { detectEnvironment, shouldSuppressScore } from './environment';
 import { bestPracticesCategory, seoCategory, type HeaderFacts } from './categories';
+import type { ThrottleProfile } from '../background/throttle';
 
 export interface BuildRunOptions {
   readonly id: string;
@@ -26,11 +27,15 @@ export interface BuildRunOptions {
   readonly headerMap?: Readonly<Record<string, HeaderInfo>>;
   /** Accessibility category from a completed axe scan (PRD F5). */
   readonly accessibility?: CategoryScore;
+  /** CPU/network throttling in force for this reading (PRD F8 throttled runs). */
+  readonly throttle?: ThrottleProfile;
 }
 
 /** Reasons a paint metric is unavailable, surfaced verbatim in the UI (R-M4). */
 const PARTIAL_REASON = 'extension loaded after navigation started';
 const SOFT_NAV_REASON = 'not measurable after a route change';
+const BACKGROUND_REASON = 'tab was in the background while the page painted';
+const BFCACHE_REASON = 'page was restored from the back/forward cache — nothing was painted';
 
 /**
  * Turn a raw collector snapshot into a fully-scored PerfRun (PRD §8).
@@ -42,11 +47,17 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
   // injection or a soft navigation makes them unmeasurable rather than merely
   // absent, so they are blanked with the reason instead of being shown as if
   // they were solid (PRD F1 AC).
-  const paintReason = snapshot.partial
-    ? PARTIAL_REASON
+  // Ordered most-specific first: a bfcache restore or a route change explains the
+  // missing paints exactly, and must not be blamed on late injection.
+  const paintReason = snapshot.restoredFromCache
+    ? BFCACHE_REASON
     : snapshot.softNav
       ? SOFT_NAV_REASON
-      : null;
+      : snapshot.backgrounded
+        ? BACKGROUND_REASON
+        : snapshot.partial
+          ? PARTIAL_REASON
+          : null;
   const lcp = paintReason ? null : snapshot.lcp;
   const fcp = paintReason ? null : snapshot.fcp;
 
@@ -82,6 +93,10 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
   if (perf.provisional) tags.push('provisional');
   if (snapshot.partial) tags.push('partial');
   if (snapshot.softNav) tags.push('soft-nav');
+  if (snapshot.backgrounded) tags.push('backgrounded');
+  if (snapshot.restoredFromCache) tags.push('bfcache');
+  const throttle = opts.throttle ?? 'none';
+  if (throttle !== 'none') tags.push('throttled');
   if (!snapshot.loaded) tags.push('loading');
   if (forced && environment.build === 'development') tags.push('forced');
   if (opts.accessibility) tags.push('a11y-scanned');
@@ -111,8 +126,10 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
     navType: snapshot.softNav ? 'soft' : 'hard',
     tags,
     context: {
-      // A Cold Run is known-cold. Any other reading of a completed hard
-      // navigation is a warm read. Mid-load and soft-nav readings stay honest.
+      // A Cold Run bypassed the HTTP cache, so it is known cache-cold (it does
+      // not clear cookies or storage — this field describes the cache, not a
+      // first visit). Any other reading of a completed hard navigation is a
+      // warm read. Mid-load and soft-nav readings stay honest.
       cache:
         runType === 'cold'
           ? 'cold'
@@ -123,6 +140,8 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
       deviceCores: snapshot.deviceCores,
       deviceMemoryGb: snapshot.deviceMemoryGb,
       build: environment.build,
+      observedMs: snapshot.observedMs,
+      throttle,
     },
     environment,
     metrics,
@@ -136,6 +155,15 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
     rootCause: suppress ? null : rootCause,
     resources,
     lcpElement: paintReason ? null : snapshot.lcpElement,
+    // Attribution is evidence, not a score input, so it survives the dev-build
+    // suppression that blanks findings — knowing which script blocks is useful
+    // even when the timings themselves can't be trusted.
+    blocking: snapshot.loaf,
+    // Blanked with the metric it explains: an LCP breakdown for a paint that was
+    // never trustworthily observed would invite the user to optimise a phantom.
+    attribution: paintReason
+      ? { ...snapshot.attribution, lcp: null }
+      : snapshot.attribution,
   };
 }
 

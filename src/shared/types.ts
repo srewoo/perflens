@@ -1,3 +1,7 @@
+import type { LoafSummary } from '../collector/attribution';
+import type { MetricAttribution } from './messages';
+import type { ThrottleProfile } from '../background/throttle';
+
 /**
  * PerfLens shared data model.
  *
@@ -10,8 +14,12 @@
  * Bump when the persisted shape changes; exported runs carry this (PRD F10).
  * v2 adds `categoryChecks` (the per-check evidence behind Best Practices/SEO)
  * and the `loading` run tag.
+ * v3 adds `blocking` (LoAF per-script attribution), the `backgrounded` /
+ * `bfcache` / `throttled` run tags and `context.throttle`, and recalibrates the
+ * score curve — v2 scores were computed on a different curve and must never be
+ * compared numerically with v3 scores.
  */
-export const SCHEMA_VERSION = 2 as const;
+export const SCHEMA_VERSION = 3 as const;
 
 export type MetricId = 'LCP' | 'INP' | 'CLS' | 'FCP' | 'TTFB' | 'TBT';
 
@@ -40,7 +48,8 @@ export type Confidence = 'high' | 'medium' | 'low';
  *                 and the run is never stored (PRD §10 required states).
  */
 export type RunTag =
-  | 'provisional' | 'partial' | 'soft-nav' | 'a11y-scanned' | 'forced' | 'loading';
+  | 'provisional' | 'partial' | 'soft-nav' | 'a11y-scanned' | 'forced' | 'loading'
+  | 'backgrounded' | 'bfcache' | 'throttled';
 
 /** A single measured metric. `value` is null when unavailable (PRD R-M4). */
 export interface MetricSample {
@@ -71,6 +80,14 @@ export interface RunContext {
   readonly deviceCores: number | null;
   readonly deviceMemoryGb: number | null;
   readonly build: BuildKind;
+  /** Length of the measurement window this reading covers, in ms. */
+  readonly observedMs: number;
+  /**
+   * CPU/network throttling in force for this reading. 'none' means the machine
+   * was measured as it is, which is honest but not reproducible on other
+   * hardware — hence the comparability gate on this field.
+   */
+  readonly throttle: ThrottleProfile;
 }
 
 export interface EnvironmentInfo {
@@ -202,4 +219,15 @@ export interface PerfRun {
   readonly resources: ResourceAnalysis | null;
   /** The LCP element when the collector could identify it (PRD F1). */
   readonly lcpElement: LcpElement | null;
+  /**
+   * Per-script main-thread attribution from Long Animation Frames (schema v3+).
+   * Null when the browser has no LoAF support, which is not the same as nothing
+   * having blocked the main thread.
+   */
+  readonly blocking: LoafSummary | null;
+  /**
+   * Causal breakdown of each metric (schema v3): which phase of LCP dominated,
+   * which phase of the interaction, and which elements moved.
+   */
+  readonly attribution: MetricAttribution;
 }
