@@ -12,7 +12,7 @@ export default defineManifest({
   name: 'PerfLens',
   version: pkg.version,
   description:
-    'Real-session performance observer. Reads page timing locally; sends nothing anywhere unless you switch on the CrUX field-data comparison.',
+    'Real-session performance observer. Reads page timing locally.',
   minimum_chrome_version: '116',
 
   action: {
