@@ -194,7 +194,17 @@ export interface LcpElement {
 
 /** The complete result of one measurement session. */
 export interface PerfRun {
-  readonly schemaVersion: typeof SCHEMA_VERSION;
+  /**
+   * Schema version this run was recorded under.
+   *
+   * Deliberately `number`, not `typeof SCHEMA_VERSION`. A run deserialised from
+   * `storage.local` may well carry an older version — that is exactly the case
+   * `canCompare` refuses to compare across, since the scoring curve changed in v3.
+   * Typing it as the current literal narrowed both sides of that check to `never`
+   * and made the guard unreachable as far as the type system was concerned, while
+   * the runtime condition it exists for remained perfectly reachable.
+   */
+  readonly schemaVersion: number;
   readonly id: string;
   readonly url: string;
   readonly title: string;

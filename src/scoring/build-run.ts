@@ -101,8 +101,11 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
   if (forced && environment.build === 'development') tags.push('forced');
   if (opts.accessibility) tags.push('a11y-scanned');
 
-  const score = suppress ? null : perf.score;
-  const grade = suppress ? null : gradeFor(perf.score);
+  // A run with nothing measured has no score to report, exactly like a suppressed
+  // dev build: both must come out null rather than as a confident 0.
+  const scorable = !suppress && perf.measured;
+  const score = scorable ? perf.score : null;
+  const grade = scorable ? gradeFor(perf.score) : null;
 
   const performance: CategoryScore = {
     category: 'performance',

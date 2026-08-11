@@ -1,0 +1,62 @@
+name: CI
+
+# Every quality gate in this repo — strict typecheck, the 482-test suite, and the
+# NFR-7 accuracy differential against the real web-vitals library — used to depend
+# on a human remembering to run it locally. That is how `"pa ckage"` (a script key
+# with a space in it, which silently broke `npm run package`) survived in the
+# release path. These run on every push instead.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck (strict, no emit)
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      # Proves the documented release path actually works: prebuild icon/axe copy,
+      # strict build, store assets, and the deterministic zip with its 2MB budget
+      # check (NFR-6). A broken packaging script is a release-day problem
+      # otherwise, discovered at the worst possible moment.
+      - name: Package
+        run: npm run package
+
+      - name: Verify script keys are runnable
+        # A key containing whitespace is unreachable via `npm run <name>`, so it
+        # can never be caught by running the scripts themselves.
+        run: |
+          node -e '
+            const s = Object.keys(require("./package.json").scripts);
+            const bad = s.filter((k) => k !== k.trim() || /\s/.test(k));
+            if (bad.length) {
+              console.error("Unreachable script key(s):", bad);
+              process.exit(1);
+            }
+            console.log(`${s.length} script keys OK`);
+          '
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: perflens-extension
+          path: release/*.zip
+          if-no-files-found: error

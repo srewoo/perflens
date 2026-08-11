@@ -21,7 +21,7 @@ function respond(status: number, body?: unknown): typeof fetch {
       ok: status >= 200 && status < 300,
       json: async () => body,
     }) as unknown as Response,
-  ) as unknown as typeof fetch;
+  );
 }
 
 const LCP_ENTRY = {

@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { HeaderFacts } from '../scoring/categories';
 
 describe('DevTools Network Header Capture', () => {
   let requestListener: ((req: chrome.devtools.network.Request) => void) | null = null;
   let startHeaderCapture: () => void;
-  let collectHeaderFacts: () => import('../scoring/categories').HeaderFacts | undefined;
+  let collectHeaderFacts: () => HeaderFacts | undefined;
 
   beforeEach(async () => {
     requestListener = null;

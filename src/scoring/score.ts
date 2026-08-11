@@ -16,6 +16,14 @@ export interface ScoreResult {
   readonly grade: Grade;
   /** True when INP was absent and its weight was redistributed (PRD §8.2). */
   readonly provisional: boolean;
+  /**
+   * False when not one metric was recorded, so `score` carries no information.
+   *
+   * "Nothing could be measured" and "this page is as slow as the web gets" are
+   * different statements that both used to come out as 0/poor, which reads to the
+   * user as a verdict on a page PerfLens never actually saw.
+   */
+  readonly measured: boolean;
   /** Per-metric 0–100 sub-scores actually used, for the explainer view. */
   readonly breakdown: Readonly<Record<string, number>>;
   /** Effective weights after any redistribution. */
@@ -41,14 +49,17 @@ export function metricScore(id: ScoredMetricId, value: number): number {
  */
 export function computePerformanceScore(values: MetricValues): ScoreResult {
   const present = (Object.keys(METRIC_THRESHOLDS) as ScoredMetricId[]).filter(
-    (id) => typeof values[id] === 'number' && Number.isFinite(values[id] as number),
+    (id) => typeof values[id] === 'number' && Number.isFinite(values[id]),
   );
 
   const hasInp = present.includes('INP');
   const provisional = !hasInp;
 
   if (present.length === 0) {
-    return { score: 0, grade: 'poor', provisional: true, breakdown: {}, weights: {} };
+    return {
+      score: 0, grade: 'poor', provisional: true, measured: false,
+      breakdown: {}, weights: {},
+    };
   }
 
   // Redistribute weight proportionally across the metrics we actually have.
@@ -67,7 +78,7 @@ export function computePerformanceScore(values: MetricValues): ScoreResult {
   }
 
   const score = clamp(Math.round(weighted), 0, 100);
-  return { score, grade: gradeFor(score), provisional, breakdown, weights };
+  return { score, grade: gradeFor(score), provisional, measured: true, breakdown, weights };
 }
 
 function clamp(n: number, lo: number, hi: number): number {

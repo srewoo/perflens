@@ -1,4 +1,7 @@
-import { GET_SNAPSHOT, type CollectorSnapshot, type HeaderInfo, type Response } from '../shared/messages';
+import {
+  GET_SNAPSHOT, sendToRuntime, sendToTab,
+  type CollectorSnapshot, type HeaderInfo,
+} from '../shared/messages';
 import type { CategoryScore, PerfRun } from '../shared/types';
 import { buildRun } from '../scoring/build-run';
 import type { HeaderFacts } from '../scoring/categories';
@@ -8,23 +11,20 @@ import { getThemeMode, setThemeMode, toggleTheme, type ThemeMode } from './theme
 import { scoreAccessibility, type A11yResult } from '../a11y/score';
 import { runA11yScan } from '../a11y/run';
 import { buildFixPrompt } from '../ai/prompt';
-import { toJSON, toCSV, toMarkdown } from '../export/serialize';
 import { getRuns, saveRun, clearUrl, clearAll, storageUsage, urlCount } from '../history/store';
+import { createExportActions } from './export-actions';
 import { canCompare } from '../history/policy';
-import { copyText, downloadText, timestampSlug } from './io';
+import { rejectReason, throttleFailureMessage } from '../history/reject-reason';
+import { createHighlightController } from './highlight-controller';
 import {
   clearConfirm, exportMenu, aiPromptPreview, a11yResults, historyView, resourcesView,
   checksView, compareView, settingsView, clearAllConfirm, fieldConsent, coldRunSetup,
 } from './overlays';
 import { THROTTLE_PROFILES, type ThrottleProfile } from '../background/throttle';
 import { fieldBlock } from './field-view';
-import {
-  fetchFieldData, fetchFieldHistory,
-  type FieldHistory, type FieldResult, type FieldScope, type FormFactor,
-} from '../field/crux';
-import {
-  disableField, fieldEnabled, getFieldSettings, setFieldApiKey, setFieldConsent,
-} from '../field/settings';
+import type { FieldScope, FormFactor } from '../field/crux';
+import { getFieldSettings } from '../field/settings';
+import { createFieldController } from './field-controller';
 
 /**
  * Shared controller for the popup and DevTools panel (R-U1). Loads a snapshot,
@@ -56,6 +56,17 @@ const LIVE_INTERVAL_MS = 1000;
  * floor a manual re-read is indistinguishable from a dead button.
  */
 const REFRESH_SPIN_MS = 550;
+/**
+ * How long to wait after issuing a Cold Run before reading the reloaded page.
+ *
+ * Covers the reload plus the service worker's own settle delay (SETTLE_MS in
+ * service-worker.ts) with a little headroom. It is a floor, not a deadline: if the
+ * page is slower than this the surface reads whatever exists, sees `loading` and
+ * refuses to store it, and the 1s live tick picks the real reading up shortly
+ * after. Being early costs a beat; being late leaves the user staring at a
+ * spinner.
+ */
+const COLD_SETTLE_MS = 3500;
 /** Shown when the consent dialog is submitted with an empty key field. */
 const KEY_REQUIRED_NOTE =
   '<p class="ov-warn" role="alert">A CrUX API key is required — nothing was sent and nothing was saved.</p>';
@@ -82,14 +93,6 @@ export function mountSurface(opts: SurfaceOptions): void {
   let overlay: string | null = null;
   /** A user-triggered re-read is in flight (drives the spinning refresh icon). */
   let refreshing = false;
-  /** Last CrUX result, and the origin it was fetched for — see `lookupField`. */
-  let fieldResult: FieldResult | null = null;
-  let fieldFetchedKey: string | null = null;
-  let fieldLoading = false;
-  let fieldHistory: FieldHistory | null = null;
-  /** Which population the field panel is showing. Switching refetches. */
-  let fieldScope: FieldScope = 'origin';
-  let fieldFormFactor: FormFactor = 'combined';
   /** Throttling profile last used, so the Cold Run dialog remembers the choice. */
   let lastThrottle: ThrottleProfile = 'none';
   /** Throttling actually in force for the reading on screen. */
@@ -106,6 +109,18 @@ export function mountSurface(opts: SurfaceOptions): void {
   let lastRejectReason: string | null = null;
   /** Last HTML painted — an unchanged surface is never rewritten. */
   let lastHtml = '';
+  /**
+   * The score-render-persist pass currently in flight, if any.
+   *
+   * `apply` awaits a header lookup and two storage round trips while mutating
+   * `lastRun`, `historyRuns` and `currentDelta`. The live tick fires on a fixed
+   * 1s interval regardless of whether the previous pass finished, so on a slow
+   * machine two passes could interleave and leave those three fields describing
+   * different runs. Callers wait for this instead of racing it.
+   */
+  let applying: Promise<void> | null = null;
+  /** Identifies the newest pass, so only it may clear `applying`. */
+  let applyToken = 0;
   /** Open/closed state of keyed <details>, kept across live re-renders. */
   const detailsOpen = new Map<string, boolean>();
   /** Run staged for side-by-side comparison (PRD F9). */
@@ -120,9 +135,19 @@ export function mountSurface(opts: SurfaceOptions): void {
     return historyUrl || url;
   }
 
+  const highlight = createHighlightController(() => tabId);
+  const exports = createExportActions(root);
+
+  const field = createFieldController({
+    getOrigin: () => origin,
+    getUrl: () => historyKey() || url,
+    // Repaint on every state change, but never over an open overlay.
+    onChange: () => { if (lastRun && !overlay) render(lastRun); },
+  });
+
   async function getSnapshot(id: number): Promise<CollectorSnapshot> {
-    const res = (await chrome.tabs.sendMessage(id, GET_SNAPSHOT)) as Response | undefined;
-    if (!res || res.type !== 'PERFLENS_SNAPSHOT') throw new Error('no-collector');
+    const res = await sendToTab(id, GET_SNAPSHOT);
+    if (res?.type !== 'PERFLENS_SNAPSHOT') throw new Error('no-collector');
     return res.snapshot;
   }
 
@@ -135,16 +160,10 @@ export function mountSurface(opts: SurfaceOptions): void {
     id: number,
   ): Promise<{ wasCold: boolean; captured: boolean; throttle: ThrottleProfile }> {
     const none = { wasCold: false, captured: false, throttle: 'none' as ThrottleProfile };
-    try {
-      const res = (await chrome.runtime.sendMessage({
-        type: 'PERFLENS_COLD_STATE', tabId: id,
-      })) as Response;
-      return res?.type === 'PERFLENS_COLD_FLAG'
-        ? { wasCold: res.wasCold, captured: res.captured, throttle: res.throttle ?? 'none' }
-        : none;
-    } catch {
-      return none;
-    }
+    const res = await sendToRuntime({ type: 'PERFLENS_COLD_STATE', tabId: id });
+    return res?.type === 'PERFLENS_COLD_FLAG'
+      ? { wasCold: res.wasCold, captured: res.captured, throttle: res.throttle ?? 'none' }
+      : none;
   }
 
   async function load(): Promise<void> {
@@ -184,11 +203,38 @@ export function mountSurface(opts: SurfaceOptions): void {
     startLive();
     // After the local reading is on screen: field data is a nice-to-have that
     // must never delay or block what PerfLens measured itself.
-    void lookupField();
+    void field.lookup();
   }
 
-  /** Score a snapshot, render it, and optionally persist it. */
-  async function apply(snapshot: CollectorSnapshot, o: { store: boolean }): Promise<void> {
+  /**
+   * Score a snapshot, render it, and optionally persist it — one pass at a time.
+   *
+   * Serialised rather than skipped: a caller that asked for a fresh reading
+   * (`load`, a manual refresh) must get one, so overlapping calls queue instead
+   * of being dropped. The live tick is the one caller that *does* skip, since
+   * another beat is a second away.
+   */
+  function apply(snapshot: CollectorSnapshot, o: { store: boolean }): Promise<void> {
+    const previous = applying;
+    const token = ++applyToken;
+    const pass = (async () => {
+      // A failed earlier pass must not cancel this one — it had its own caller.
+      if (previous) await previous.catch(() => undefined);
+      try {
+        await applyPass(snapshot, o);
+      } finally {
+        // Only the newest pass clears the flag, and it does so here rather than in
+        // a `.finally` chained on the outside: chained externally the flag stayed
+        // set for one extra microtask, and the next live tick skipped a beat it
+        // should have taken.
+        if (applyToken === token) applying = null;
+      }
+    })();
+    applying = pass;
+    return pass;
+  }
+
+  async function applyPass(snapshot: CollectorSnapshot, o: { store: boolean }): Promise<void> {
     lastSnapshot = snapshot;
     headerMap = opts.getHeaderMap ? opts.getHeaderMap() : {};
 
@@ -224,31 +270,11 @@ export function mountSurface(opts: SurfaceOptions): void {
     }
   }
 
-  /**
-   * Plain-language reason the history policy turned a run away. Without this an
-   * unstorable page (dev build, still loading) shows an empty History that tells
-   * the user to take a Cold Run — advice that can never work there.
-   */
-  function rejectReason(run: PerfRun): string | null {
-    if (run.score === null) {
-      return run.environment.build === 'development'
-        ? 'Runs are not stored while the score is suppressed for a development build. Use “Score anyway” on the dev-build banner, then re-read.'
-        : 'This run has no score, so there is nothing comparable to store.';
-    }
-    if (run.tags.includes('loading')) {
-      return 'The page had not finished loading, and PerfLens never stores a reading taken before load.';
-    }
-    if (run.provisional && run.runType === 'warm') {
-      return 'Warm reads are stored once you interact with the page (so INP is real). A Cold Run is stored immediately.';
-    }
-    return null; // a duplicate passive read — nothing worth explaining
-  }
-
   /* ---- live refresh (PRD F1 — LCP/CLS keep moving while the surface is open) ---- */
 
   function startLive(): void {
     stopLive();
-    timer = setInterval(() => void tick(), LIVE_INTERVAL_MS) as unknown as number;
+    timer = setInterval(() => void tick(), LIVE_INTERVAL_MS);
   }
 
   function stopLive(): void {
@@ -258,6 +284,10 @@ export function mountSurface(opts: SurfaceOptions): void {
 
   async function tick(): Promise<void> {
     if (overlay || tabId < 0) return; // an overlay owns the surface right now
+    // A pass is still running: skip this beat rather than queueing behind it.
+    // Queueing would let a slow machine build an unbounded backlog of passes,
+    // each re-rendering a reading that was already stale when it was taken.
+    if (applying) return;
     try {
       const snapshot = await getSnapshot(tabId);
       // A live re-read is the same observation as the last one; the history
@@ -271,14 +301,7 @@ export function mountSurface(opts: SurfaceOptions): void {
   function render(run: PerfRun): void {
     // Empty string whenever field data is off or absent, so the opt-in leaves no
     // trace in the UI until the user turns it on.
-    const field = fieldBlock({
-      run,
-      result: fieldResult,
-      loading: fieldLoading,
-      history: fieldHistory,
-      scope: fieldScope,
-      formFactor: fieldFormFactor,
-    });
+    const fieldHtml = fieldBlock({ run, ...field.state() });
     if (isPanel && lastSnapshot) {
       paint(renderPanel({
         run,
@@ -288,14 +311,14 @@ export function mountSurface(opts: SurfaceOptions): void {
         activeTab,
         showExport,
         refreshing,
-        field,
+        field: fieldHtml,
         ...(currentDelta !== null ? { scoreDelta: currentDelta } : {}),
       }));
       return;
     }
     paint(renderRun(run, {
       showExport,
-      field,
+      field: fieldHtml,
       refreshing,
       showPopout: opts.showPopout ?? false,
       findingLimit: showAll ? 999 : 3,
@@ -386,9 +409,9 @@ export function mountSurface(opts: SurfaceOptions): void {
       case 'field-consent-accept': return void acceptFieldConsent();
       case 'field-disable': return void disableFieldData();
       case 'field-scope':
-        return switchField({ scope: (el.dataset.scope as FieldScope) ?? 'origin' });
+        return field.switchTo({ scope: (el.dataset.scope as FieldScope) ?? 'origin' });
       case 'field-form-factor':
-        return switchField({
+        return field.switchTo({
           formFactor: (el.dataset.formFactor as FormFactor) ?? 'combined',
         });
       case 'tab':
@@ -431,11 +454,15 @@ export function mountSurface(opts: SurfaceOptions): void {
       case 'a11y': return void runScan();
       case 'a11y-highlight': return void highlightViolation(Number(el.dataset.violation));
       case 'export': show('export', exportMenu()); return;
-      case 'export-md': return void exportMd();
-      case 'export-json': return exportJson();
-      case 'export-csv': return void exportCsv();
+      case 'export-md':
+        if (lastRun) void exports.markdown(lastRun);
+        return;
+      case 'export-json':
+        if (lastRun) exports.json(lastRun);
+        return;
+      case 'export-csv': return void exports.csv(historyKey(), lastRun);
       case 'ai-fix': return openAiPrompt(Number(el.dataset.finding));
-      case 'ai-copy': return void copyAi();
+      case 'ai-copy': return void exports.copyPrompt();
       default: return;
     }
   }
@@ -491,34 +518,26 @@ export function mountSurface(opts: SurfaceOptions): void {
         ? 'Hard-reloading with the cache bypassed, so every byte comes from the server. Your cookies and sign-in are left untouched. PerfLens captures the baseline automatically once the page finishes loading.'
         : `Hard-reloading under ${THROTTLE_PROFILES[profile]?.label ?? profile} with the cache bypassed. Chrome will show a "being debugged" banner while the reading is taken, and throttling is removed as soon as it finishes.`));
 
-    try {
-      const res = (await chrome.runtime.sendMessage({
-        type: 'PERFLENS_COLD_RUN', tabId, throttle: profile,
-      })) as Response;
-      if (res?.type === 'PERFLENS_COLD_STARTED' && profile !== 'none' && !res.throttled) {
+    const res = await sendToRuntime({ type: 'PERFLENS_COLD_RUN', tabId, throttle: profile });
+    if (!res) {
+      back(); // the service worker never answered — nothing was started
+      return;
+    }
+    {
+      if (res.type === 'PERFLENS_COLD_STARTED' && profile !== 'none' && !res.throttled) {
         coldRun(throttleFailureMessage(res.reason));
         return;
       }
       lastThrottle = profile;
       // Give the reload time to land, then pick the cold reading up ourselves.
-      setTimeout(() => { if (overlay === 'cold') { overlay = null; void load(); } }, 3500);
-    } catch {
-      back();
+      setTimeout(() => {
+        if (overlay === 'cold') { overlay = null; void load(); }
+      }, COLD_SETTLE_MS);
     }
-  }
-
-  function throttleFailureMessage(reason?: string): string {
-    if (reason === 'devtools-open') {
-      return 'Chrome allows one debugger per tab, and DevTools is already attached to this one. Close DevTools (or use the popup on a tab without it open) and try again — nothing was measured.';
-    }
-    if (reason === 'no-permission') {
-      return 'Chrome has not granted the debugger permission to this build, so throttling could not be applied. Reload the extension at chrome://extensions and accept the permission prompt. Nothing was measured.';
-    }
-    return 'Throttling could not be set up on this tab, so nothing was measured — an un-throttled run would not have been what you asked for.';
   }
 
   async function doClear(): Promise<void> {
-    const res = (await chrome.runtime.sendMessage({ type: 'PERFLENS_CLEAR', origin })) as Response;
+    const res = await sendToRuntime({ type: 'PERFLENS_CLEAR', origin });
     if (res?.type === 'PERFLENS_CLEARED') show('clear', clearConfirm(origin, res.result));
   }
 
@@ -543,92 +562,25 @@ export function mountSurface(opts: SurfaceOptions): void {
     show('settings', settingsView(mode, usage.bytes, count, field));
   }
 
-  /* ---- CrUX field data (opt-in, off by default) ---- */
+  /* ---- CrUX field data (opt-in, off by default) — see field-controller.ts ---- */
 
   /**
    * Accept the consent dialog. The key is read out of the dialog's own input, so
-   * consent and credential are recorded in the same action the user took — there
-   * is no path that stores consent without a key or a key without consent.
+   * consent and credential are recorded in the same action the user took.
    */
   async function acceptFieldConsent(): Promise<void> {
     const input = root.querySelector<HTMLInputElement>('#crux-key');
-    const key = input?.value ?? '';
-    if (key.trim() === '') {
-      // Refusing silently would look like the button was broken.
-      show('field-consent', fieldConsent(origin) + KEY_REQUIRED_NOTE);
+    if (await field.acceptConsent(input?.value ?? '')) {
+      back();
       return;
     }
-    await setFieldApiKey(key);
-    await setFieldConsent(true);
-    fieldResult = null;
-    fieldFetchedKey = null;
-    back();
-    void lookupField();
+    // Refusing silently would look like the button was broken.
+    show('field-consent', fieldConsent(origin) + KEY_REQUIRED_NOTE);
   }
 
   async function disableFieldData(): Promise<void> {
-    await disableField();
-    fieldResult = null;
-    fieldHistory = null;
-    fieldFetchedKey = null;
+    await field.disable();
     return void openSettings();
-  }
-
-  /**
-   * Fetch field data at most once per origin per surface session.
-   *
-   * The surface re-reads every second; a network request on that cadence would be
-   * abusive to a shared public API and would burn the user's quota in minutes. The
-   * result is cached against the origin it was fetched for, so a soft navigation
-   * within the same origin reuses it and a real origin change re-fetches.
-   */
-  async function lookupField(): Promise<void> {
-    if (fieldLoading) return;
-    // URL scope sends the measured URL; origin scope sends only scheme + host.
-    // Stripping the fragment because it never reaches a server anyway.
-    const key = fieldScope === 'url' ? (historyKey() || url) : origin;
-    if (!key) return;
-    const cacheKey = `${fieldScope}|${fieldFormFactor}|${key}`;
-    if (fieldFetchedKey === cacheKey) return;
-
-    const settings = await getFieldSettings();
-    if (!fieldEnabled(settings)) return;
-
-    fieldLoading = true;
-    if (lastRun && !overlay) render(lastRun);
-    try {
-      const opts = { scope: fieldScope, formFactor: fieldFormFactor };
-      // Both in flight together: the trend is useless without the current p75 to
-      // anchor it, and serialising them would double the time the panel spends
-      // in its loading state.
-      const [current, history] = await Promise.all([
-        fetchFieldData(key, settings.apiKey as string, fetch, opts),
-        fetchFieldHistory(key, settings.apiKey as string, fetch, opts),
-      ]);
-      fieldResult = current;
-      fieldHistory = history.status === 'ok' ? history.data : null;
-      fieldFetchedKey = cacheKey;
-    } catch {
-      fieldResult = { status: 'error', detail: 'request failed' };
-      fieldHistory = null;
-    } finally {
-      fieldLoading = false;
-      if (lastRun && !overlay) render(lastRun);
-    }
-  }
-
-  /**
-   * Switch which population the field panel describes.
-   *
-   * Each combination is fetched at most once per surface session, so flipping
-   * between phone and desktop is free after the first look at each.
-   */
-  function switchField(next: { scope?: FieldScope; formFactor?: FormFactor }): void {
-    if (next.scope) fieldScope = next.scope;
-    if (next.formFactor) fieldFormFactor = next.formFactor;
-    fieldResult = null;
-    fieldHistory = null;
-    void lookupField();
   }
 
   function openChecks(category: string): void {
@@ -662,84 +614,41 @@ export function mountSurface(opts: SurfaceOptions): void {
   async function highlightViolation(index: number): Promise<void> {
     const violation = lastA11yResult?.violations[index];
     if (!violation) return;
-    await sendHighlight([...violation.targets], violation.help);
-    await flash(true, `Highlighted ${violation.nodeCount} element(s)`);
-  }
-
-  async function sendHighlight(selectors: readonly string[], label: string): Promise<void> {
-    if (selectors.length === 0 || tabId < 0) return;
-    try {
-      await chrome.tabs.sendMessage(tabId, { type: 'PERFLENS_HIGHLIGHT', selectors, label });
-    } catch {
-      /* collector gone — nothing to highlight */
-    }
-  }
-
-  async function clearHighlight(): Promise<void> {
-    if (tabId < 0) return;
-    try {
-      await chrome.tabs.sendMessage(tabId, { type: 'PERFLENS_HIGHLIGHT_CLEAR' });
-    } catch {
-      /* ignore */
-    }
+    await highlight.show([...violation.targets], violation.help);
+    exports.toast(true, `Highlighted ${violation.nodeCount} element(s)`);
   }
 
   function openAiPrompt(index: number): void {
     if (!lastRun || !lastRun.findings[index]) return;
-    show('ai', aiPromptPreview(buildFixPrompt(lastRun, lastRun.findings[index]!)));
-  }
-
-  async function copyAi(): Promise<void> {
-    const ta = document.getElementById('ai-text') as HTMLTextAreaElement | null;
-    if (ta) await flash(await copyText(ta.value));
-  }
-
-  async function exportMd(): Promise<void> {
-    if (lastRun) await flash(await copyText(toMarkdown(lastRun)));
-  }
-  function exportJson(): void {
-    if (lastRun) downloadText(`perflens-${timestampSlug(lastRun.timestamp)}.json`, 'application/json', toJSON(lastRun));
-  }
-  async function exportCsv(): Promise<void> {
-    const runs = await getRuns(historyKey());
-    const rows = runs.length > 0 ? runs : lastRun ? [lastRun] : [];
-    downloadText(`perflens-${timestampSlug(Date.now())}.csv`, 'text/csv', toCSV(rows));
-  }
-
-  async function flash(ok: boolean, message?: string): Promise<void> {
-    const note = document.createElement('div');
-    note.className = 'toast';
-    note.textContent = message ?? (ok ? 'Copied ✓' : 'Copy failed');
-    root.appendChild(note);
-    setTimeout(() => note.remove(), 1400);
+    show('ai', aiPromptPreview(buildFixPrompt(lastRun, lastRun.findings[index])));
   }
 
   root.addEventListener('click', (e) => {
-    const el = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
-    if (!el) return;
-    void onAction(el.dataset.action!, el);
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
+    if (!el?.dataset.action) return;
+    void onAction(el.dataset.action, el);
   });
 
   // Highlight-on-hover for rows that know their element (LCP — PRD F1 AC).
   root.addEventListener('mouseover', (e) => {
-    const el = (e.target as HTMLElement).closest('[data-hover-selector]') as HTMLElement | null;
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-hover-selector]');
     if (!el) return;
-    void sendHighlight([el.dataset.hoverSelector ?? ''], el.dataset.hoverLabel ?? '');
+    void highlight.show([el.dataset.hoverSelector ?? ''], el.dataset.hoverLabel ?? '');
   });
   root.addEventListener('mouseout', (e) => {
-    const el = (e.target as HTMLElement).closest('[data-hover-selector]') as HTMLElement | null;
-    if (el) void clearHighlight();
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-hover-selector]');
+    if (el) void highlight.clear();
   });
   root.addEventListener('focusin', (e) => {
-    const el = (e.target as HTMLElement).closest('[data-hover-selector]') as HTMLElement | null;
-    if (el) void sendHighlight([el.dataset.hoverSelector ?? ''], el.dataset.hoverLabel ?? '');
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-hover-selector]');
+    if (el) void highlight.show([el.dataset.hoverSelector ?? ''], el.dataset.hoverLabel ?? '');
   });
 
   // Don't leave an overlay behind in the page, and don't keep polling a tab
   // nobody is looking at.
   window.addEventListener('pagehide', () => {
     stopLive();
-    void clearHighlight();
+    void highlight.clear();
   });
 
   void load();

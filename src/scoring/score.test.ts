@@ -116,3 +116,25 @@ describe('bandFor', () => {
     expect(bandFor('LCP', 5.0)).toBe('poor');
   });
 });
+
+describe('nothing measured', () => {
+  it('reports measured: false rather than a confident zero', () => {
+    // "Nothing could be measured" and "as slow as the web gets" both used to come
+    // out as 0/poor, which reads as a verdict on a page PerfLens never saw.
+    const result = computePerformanceScore({});
+    expect(result.measured).toBe(false);
+    expect(result.provisional).toBe(true);
+    expect(result.breakdown).toEqual({});
+  });
+
+  it('reports measured: true as soon as one metric exists', () => {
+    const result = computePerformanceScore({ LCP: 2.1 });
+    expect(result.measured).toBe(true);
+    expect(result.score).toBeGreaterThan(0);
+  });
+
+  it('treats a non-finite metric as absent', () => {
+    expect(computePerformanceScore({ LCP: Number.NaN }).measured).toBe(false);
+    expect(computePerformanceScore({ LCP: Number.POSITIVE_INFINITY }).measured).toBe(false);
+  });
+});

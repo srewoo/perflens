@@ -9,8 +9,13 @@
  * only way to make two readings comparable across machines.
  *
  * What it costs, stated plainly because it is not free:
- *  - The `debugger` permission, which is why it is **optional** and requested at
- *    first use rather than at install.
+ *  - The `debugger` permission, granted **at install** for everyone, including the
+ *    majority who never throttle. It cannot be optional: Chrome forbids `debugger`
+ *    in `optional_permissions` and drops it silently if you try, leaving
+ *    `chrome.debugger` undefined and throttling permanently broken — see the note
+ *    in `manifest.config.ts`. PerfLens still gates the capability behind an
+ *    explicit per-run choice and attaches only for a run the user picked a
+ *    throttled profile for, but the install prompt cannot be made to say so.
  *  - Chrome shows a "PerfLens is debugging this browser" banner for the duration.
  *  - It cannot attach while DevTools is open on the same tab — Chrome allows one
  *    debugger client per target. The panel surface has to say so rather than fail

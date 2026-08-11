@@ -51,7 +51,7 @@ function run(over: Partial<PerfRun> & { lcp?: number | null } = {}): PerfRun {
     blocking: null,
     attribution: { lcp: null, inp: null, cls: [] },
     ...rest,
-  } as PerfRun;
+  };
 }
 
 describe('percentile', () => {

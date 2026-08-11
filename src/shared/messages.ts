@@ -289,3 +289,44 @@ export type Response =
        */
       readonly throttle: ThrottleProfile;
     };
+
+import { debugNote } from './debug';
+
+/**
+ * Typed send helpers — the single place Chrome's untyped messaging is narrowed.
+ *
+ * `chrome.tabs.sendMessage` and `chrome.runtime.sendMessage` are both declared as
+ * returning `Promise<any>`, so every call site used to carry its own
+ * `as Response` assertion. That put an unchecked cast in a dozen places and made
+ * the `any` invisible to the linter; worse, an over-eager
+ * `no-unnecessary-type-assertion` autofix can delete those casts (asserting *from*
+ * `any` looks redundant to it) and silently reintroduce `any` throughout the
+ * controller.
+ *
+ * Narrowing here instead means one audited boundary, and callers that discriminate
+ * on `type` with real exhaustiveness. Both resolve to `undefined` rather than
+ * throwing when nothing is listening — a restricted page, a tab that navigated,
+ * or a service worker that was asleep are all ordinary, and every caller already
+ * has to handle "no answer".
+ */
+export async function sendToTab(
+  tabId: number,
+  request: Request,
+): Promise<Response | undefined> {
+  try {
+    return (await chrome.tabs.sendMessage(tabId, request)) as Response | undefined;
+  } catch (error) {
+    // No collector on this tab, or it went away mid-flight.
+    debugNote(`tab message unanswered: ${request.type}`, error);
+    return undefined;
+  }
+}
+
+export async function sendToRuntime(request: Request): Promise<Response | undefined> {
+  try {
+    return (await chrome.runtime.sendMessage(request)) as Response | undefined;
+  } catch (error) {
+    debugNote(`runtime message unanswered: ${request.type}`, error);
+    return undefined;
+  }
+}

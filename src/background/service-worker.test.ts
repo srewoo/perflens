@@ -42,7 +42,7 @@ describe('Background Service Worker', () => {
         local: {
           get: vi.fn((key: string | null) =>
             Promise.resolve(
-              key === null ? { ...localStore } : { [key]: localStore[key as string] },
+              key === null ? { ...localStore } : { [key]: localStore[key] },
             ),
           ),
           set: vi.fn((items: Record<string, unknown>) => {

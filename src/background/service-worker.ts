@@ -1,6 +1,7 @@
 import {
   CLEARABLE_CATEGORIES,
   GET_SNAPSHOT,
+  sendToTab,
   type ClearCategory,
   type ClearResult,
   type CollectorSnapshot,
@@ -149,12 +150,10 @@ async function autoCaptureCold(tabId: number): Promise<void> {
 }
 
 async function requestSnapshot(tabId: number): Promise<CollectorSnapshot | null> {
-  try {
-    const res = (await chrome.tabs.sendMessage(tabId, GET_SNAPSHOT)) as Response | undefined;
-    return res?.type === 'PERFLENS_SNAPSHOT' ? res.snapshot : null;
-  } catch {
-    return null; // no collector on this tab (restricted page, or already gone)
-  }
+  // sendToTab resolves undefined rather than throwing when there is no collector
+  // on the tab (a restricted page, or one that has already navigated away).
+  const res = await sendToTab(tabId, GET_SNAPSHOT);
+  return res?.type === 'PERFLENS_SNAPSHOT' ? res.snapshot : null;
 }
 
 function delay(ms: number): Promise<void> {

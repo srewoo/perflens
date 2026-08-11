@@ -19,5 +19,5 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src", "dev", "vite.config.ts", "manifest.config.ts"]
+  "include": ["src", "dev", "vite.config.ts", "vitest.config.ts", "manifest.config.ts"]
 }

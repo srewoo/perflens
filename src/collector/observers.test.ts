@@ -358,4 +358,203 @@ describe('Collector Core & Observers', () => {
     expect(snap.env.frameworks).toEqual(['Vue']);
     expect(snap.env.hmr).toBe(true);
   });
+
+  /* ---- retention caps (an always-on content script must stay bounded) ---- */
+
+  describe('buffer retention', () => {
+    /** Feed n distinct interactions through the `event` observer. */
+    function emitInteractions(count: number, duration: (i: number) => number): void {
+      const inp = observersCreated.find((o) => o.type === 'event');
+      if (!inp) throw new Error('no event observer registered');
+      for (let i = 0; i < count; i += 1) {
+        inp.callback({
+          getEntries: () => [
+            {
+              interactionId: (i + 1) * 7,
+              duration: duration(i),
+              startTime: 200 + i,
+              processingStart: 200 + i,
+              processingEnd: 200 + i + duration(i),
+            },
+          ],
+        });
+      }
+    }
+
+    it('reports the same INP after 500 interactions as the unpruned percentile', () => {
+      const collector = new Collector();
+      // Descending durations, so the 10th-slowest (index 9) is 991.
+      emitInteractions(500, (i) => 1000 - i);
+      const snap = collector.snapshot();
+      // Identical to computeInp over all 500 — pruning the fast tail changed nothing.
+      expect(snap.inp).toBe(991);
+      expect(snap.interacted).toBe(true);
+    });
+
+    it('keeps CLS correct across far more shifts than it could retain', () => {
+      const collector = new Collector();
+      const cls = observersCreated.find((o) => o.type === 'layout-shift');
+      if (!cls) throw new Error('no layout-shift observer registered');
+      // 5000 shifts, 200ms apart, so every one lands in a 5s session window.
+      // Windows of 25 shifts × 0.001 = 0.025.
+      for (let i = 0; i < 5000; i += 1) {
+        cls.callback({
+          getEntries: () => [{ startTime: 200 * (i + 1), value: 0.001, hadRecentInput: false }],
+        });
+      }
+      expect(collector.snapshot().cls).toBe(0.025);
+    });
+
+    it('bounds CLS attribution while still ranking the worst offenders first', () => {
+      const collector = new Collector();
+      const cls = observersCreated.find((o) => o.type === 'layout-shift');
+      if (!cls) throw new Error('no layout-shift observer registered');
+
+      // One heavy shifter plus 900 trivial ones, each a distinct element.
+      const heavy = document.createElement('div');
+      heavy.id = 'jumpy';
+      document.body.appendChild(heavy);
+      cls.callback({
+        getEntries: () => [
+          { startTime: 100, value: 0.4, hadRecentInput: false, sources: [{ node: heavy }] },
+        ],
+      });
+      for (let i = 0; i < 900; i += 1) {
+        const el = document.createElement('span');
+        el.id = `tiny-${i}`;
+        document.body.appendChild(el);
+        cls.callback({
+          getEntries: () => [
+            { startTime: 200 + i, value: 0.0001, hadRecentInput: false, sources: [{ node: el }] },
+          ],
+        });
+      }
+
+      const sources = collector.snapshot().attribution.cls;
+      // The worst element survives pruning — that is the whole point of the section.
+      expect(sources?.[0]?.selector).toContain('jumpy');
+      // And the ranked list stays the small, displayable set it always was.
+      expect((sources ?? []).length).toBeLessThanOrEqual(3);
+    });
+
+    it('totals repeat movement of one element instead of listing it repeatedly', () => {
+      const collector = new Collector();
+      const cls = observersCreated.find((o) => o.type === 'layout-shift');
+      if (!cls) throw new Error('no layout-shift observer registered');
+      const el = document.createElement('div');
+      el.id = 'repeat';
+      document.body.appendChild(el);
+      for (let i = 0; i < 5; i += 1) {
+        cls.callback({
+          getEntries: () => [
+            { startTime: 100 + i, value: 0.01, hadRecentInput: false, sources: [{ node: el }] },
+          ],
+        });
+      }
+      const sources = collector.snapshot().attribution.cls ?? [];
+      expect(sources).toHaveLength(1);
+      expect(sources[0]?.value).toBeCloseTo(0.05, 4);
+    });
+
+    it('keeps TBT exact when long tasks outnumber the retention cap', () => {
+      const collector = new Collector();
+      const longtask = observersCreated.find((o) => o.type === 'longtask');
+      if (!longtask) throw new Error('no longtask observer registered');
+      // Two in-window tasks (60ms blocking total), then 5000 post-load ones that
+      // TBT must ignore anyway — and which must not evict the two that count.
+      longtask.callback({ getEntries: () => [{ startTime: 100, duration: 80 }] });
+      longtask.callback({ getEntries: () => [{ startTime: 300, duration: 80 }] });
+      for (let i = 0; i < 5000; i += 1) {
+        longtask.callback({ getEntries: () => [{ startTime: 20_000 + i, duration: 200 }] });
+      }
+      // loadEventEnd is 1000 in the mock nav entry: 30 + 30 = 60ms.
+      expect(collector.snapshot().tbt).toBe(60);
+    });
+  });
+
+  /* ---- the postMessage trust boundary ---- */
+
+  describe('env hint validation', () => {
+    /**
+     * Dispatch a page-originated message. `source` has to be defined rather than
+     * assigned — it is getter-only on MessageEvent — and it must be `window`,
+     * because that same-window check is the collector's first line of defence.
+     */
+    function post(data: unknown): void {
+      const event = new MessageEvent('message', { data });
+      Object.defineProperty(event, 'source', { value: window, configurable: true });
+      window.dispatchEvent(event);
+    }
+
+    it('accepts a well-formed payload from the probe', () => {
+      const collector = new Collector();
+      post({
+        source: 'perflens-env',
+        hints: {
+          frameworks: ['React'], hmr: true, sourcemaps: false,
+          devGlobals: ['react-renderers'], jsErrors: 2, deprecations: [], probed: true,
+        },
+      });
+      const env = collector.snapshot().env;
+      expect(env.frameworks).toEqual(['React']);
+      expect(env.hmr).toBe(true);
+      expect(env.jsErrors).toBe(2);
+      expect(env.probed).toBe(true);
+    });
+
+    it('ignores a payload that is not an object, keeping the last good value', () => {
+      const collector = new Collector();
+      post({
+        source: 'perflens-env',
+        hints: { frameworks: ['Vue'], hmr: false, sourcemaps: false, devGlobals: [], jsErrors: 0, deprecations: [], probed: true },
+      });
+      post({ source: 'perflens-env', hints: 'not-an-object' });
+      post({ source: 'perflens-env', hints: null });
+      expect(collector.snapshot().env.frameworks).toEqual(['Vue']);
+    });
+
+    it('coerces hostile field types rather than storing them', () => {
+      const collector = new Collector();
+      post({
+        source: 'perflens-env',
+        hints: {
+          frameworks: 'React',           // not an array
+          hmr: 'yes',                    // truthy string, not true
+          devGlobals: [{}, 42, null],    // non-strings
+          jsErrors: Number.NaN,
+          deprecations: undefined,
+          probed: 1,
+        },
+      });
+      const env = collector.snapshot().env;
+      expect(env.frameworks).toEqual([]);
+      expect(env.hmr).toBe(false);
+      expect(env.devGlobals).toEqual([]);
+      expect(env.jsErrors).toBe(0);
+      expect(env.deprecations).toEqual([]);
+      expect(env.probed).toBe(false);
+    });
+
+    it('caps list length and string length so the page cannot size the record', () => {
+      const collector = new Collector();
+      post({
+        source: 'perflens-env',
+        hints: {
+          frameworks: Array.from({ length: 500 }, (_, i) => `fw-${i}`),
+          deprecations: ['x'.repeat(5000)],
+          probed: true,
+        },
+      });
+      const env = collector.snapshot().env;
+      expect(env.frameworks.length).toBeLessThanOrEqual(16);
+      expect(env.deprecations[0]?.length).toBeLessThanOrEqual(120);
+    });
+
+    it('ignores messages that do not carry the probe source tag', () => {
+      const collector = new Collector();
+      post({ source: 'something-else', hints: { frameworks: ['Injected'], probed: true } });
+      expect(collector.snapshot().env.frameworks).toEqual([]);
+      expect(collector.snapshot().env.probed).toBe(false);
+    });
+  });
 });

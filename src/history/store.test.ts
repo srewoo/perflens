@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getRuns, saveRun, clearUrl, clearAll, storageUsage } from './store';
+import { getRuns, saveRun, clearUrl, clearAll, storageUsage, urlCount } from './store';
 import type { PerfRun } from '../shared/types';
 import { SCHEMA_VERSION } from '../shared/types';
 
@@ -170,5 +170,117 @@ describe('History Store (chrome.storage.local persistence)', () => {
     const usage = await storageUsage();
     expect(usage.bytes).toBeGreaterThan(0);
     expect(usage.quotaBytes).toBe(8 * 1024 * 1024);
+  });
+
+  /* ---- concurrent writers (R3: several contexts write the same history) ---- */
+
+  describe('concurrent writes', () => {
+    /**
+     * Make every storage read take a turn of the event loop, which is what real
+     * `chrome.storage` does. Without this the read-modify-write is accidentally
+     * atomic in the mock and the race can't be reproduced at all.
+     */
+    function makeStorageSlow(): void {
+      const localStorageApi = chrome.storage.local as unknown as {
+        get: (keys: string | string[] | null) => Promise<Record<string, unknown>>;
+      };
+      const original = localStorageApi.get;
+      localStorageApi.get = (keys) =>
+        new Promise((resolve) => {
+          setTimeout(() => void original(keys).then(resolve), 0);
+        });
+    }
+
+    it('keeps every eligible run when writes overlap', async () => {
+      makeStorageSlow();
+      // Cold runs are always stored, so the policy can't be what drops one.
+      // Spread over time so none is a duplicate of another.
+      const runs: PerfRun[] = Array.from({ length: 6 }, (_, i) => ({
+        ...sampleRun,
+        id: `concurrent-${i}`,
+        runType: 'cold' as const,
+        context: { ...sampleRun.context, cache: 'cold' as const },
+        timestamp: sampleRun.timestamp + i * 120_000,
+      }));
+
+      // Fired together, exactly as the 1s live tick and the service worker's
+      // auto-capture do. Before serialisation this kept only the last writer's run.
+      const results = await Promise.all(runs.map((r) => saveRun(r)));
+      expect(results.every((r) => r.stored)).toBe(true);
+
+      const stored = await getRuns(sampleRun.url);
+      expect(stored).toHaveLength(6);
+      expect(stored.map((r) => r.id).sort()).toEqual(runs.map((r) => r.id).sort());
+    });
+
+    it('reports newest-first after interleaved writes', async () => {
+      makeStorageSlow();
+      const older: PerfRun = {
+        ...sampleRun, id: 'older', runType: 'cold',
+        context: { ...sampleRun.context, cache: 'cold' },
+        timestamp: sampleRun.timestamp,
+      };
+      const newer: PerfRun = {
+        ...sampleRun, id: 'newer', runType: 'cold',
+        context: { ...sampleRun.context, cache: 'cold' },
+        timestamp: sampleRun.timestamp + 600_000,
+      };
+      // Written out of order on purpose.
+      await Promise.all([saveRun(newer), saveRun(older)]);
+      const stored = await getRuns(sampleRun.url);
+      expect(stored.map((r) => r.id)).toEqual(['newer', 'older']);
+    });
+
+    it('does not wedge the queue when one write fails', async () => {
+      const setSpy = chrome.storage.local.set as unknown as ReturnType<typeof vi.fn>;
+      setSpy.mockRejectedValueOnce(new Error('quota exceeded'));
+
+      const first: PerfRun = {
+        ...sampleRun, id: 'fails', runType: 'cold',
+        context: { ...sampleRun.context, cache: 'cold' },
+      };
+      const second: PerfRun = {
+        ...sampleRun, id: 'succeeds', runType: 'cold',
+        context: { ...sampleRun.context, cache: 'cold' },
+        timestamp: sampleRun.timestamp + 120_000,
+      };
+
+      await expect(saveRun(first)).rejects.toThrow('quota exceeded');
+      // The queue must still run the next operation.
+      await expect(saveRun(second)).resolves.toMatchObject({ stored: true });
+      expect((await getRuns(sampleRun.url)).map((r) => r.id)).toEqual(['succeeds']);
+    });
+  });
+
+  describe('urlCount', () => {
+    it('counts URLs from the index without listing every stored run', async () => {
+      await saveRun({
+        ...sampleRun, id: 'a', runType: 'cold',
+        context: { ...sampleRun.context, cache: 'cold' },
+      });
+      await saveRun({
+        ...sampleRun, id: 'b', url: 'https://other.test/page', runType: 'cold',
+        context: { ...sampleRun.context, cache: 'cold' },
+      });
+
+      expect(await urlCount()).toBe(2);
+
+      const getSpy = chrome.storage.local.get as unknown as ReturnType<typeof vi.fn>;
+      getSpy.mockClear();
+      await urlCount();
+      // A `get(null)` here would deserialise the entire history to count keys.
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(getSpy.mock.calls[0]?.[0]).toBe('perflens:index');
+    });
+
+    it('drops a cleared URL from the count', async () => {
+      await saveRun({
+        ...sampleRun, id: 'a', runType: 'cold',
+        context: { ...sampleRun.context, cache: 'cold' },
+      });
+      expect(await urlCount()).toBe(1);
+      await clearUrl(sampleRun.url);
+      expect(await urlCount()).toBe(0);
+    });
   });
 });

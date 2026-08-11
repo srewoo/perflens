@@ -14,6 +14,25 @@ export function esc(s: string): string {
   );
 }
 
+/**
+ * A URL safe to put in an `href`, or '' if it is not.
+ *
+ * `esc()` stops a value from breaking out of the attribute, but it does nothing
+ * about the *scheme*: an escaped `javascript:` URL is still a working
+ * `javascript:` URL. Only http(s) is allowed through. The current callers pass
+ * axe-core's own documentation links, which are neither attacker-controlled nor
+ * likely to change — but a link built from page-derived data is exactly the kind
+ * of thing that gets added later, and this is the audit surface it would land on.
+ */
+export function safeHttpUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+  } catch {
+    return ''; // not a URL at all
+  }
+}
+
 export function bytes(n: number): string {
   if (n <= 0) return '0';
   const kb = n / 1024;

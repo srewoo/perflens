@@ -306,7 +306,7 @@ describe('CrUX field data (opt-in)', () => {
           },
         }),
       }) as unknown as Response,
-    ) as unknown as typeof fetch;
+    );
   });
 
   it('makes no network request at all by default', async () => {
@@ -425,7 +425,7 @@ describe('CrUX field data (opt-in)', () => {
   it('keeps the local reading when the lookup fails', async () => {
     globalThis.fetch = vi.fn(async () => {
       throw new TypeError('Failed to fetch');
-    }) as unknown as typeof fetch;
+    });
     mock.local['perflens:field:consent'] = true;
     mock.local['perflens:field:key'] = 'KEY';
     mount();

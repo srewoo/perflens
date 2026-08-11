@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  ClsAccumulator, MAX_INTERACTIONS_TO_CONSIDER,
   computeCls, computeInp, computeLcp, computeNavTiming, computeTbt, computeTtfb, msToS,
-  type LayoutShiftEntry, type NavLike,
+  type InteractionEntry, type LayoutShiftEntry, type NavLike,
 } from './compute';
 
 /**
@@ -187,5 +188,107 @@ describe('NFR-7 · Navigation Timing + TTFB (±5%)', () => {
   it('returns all-null when there is no navigation entry', () => {
     expect(computeNavTiming(null).dns).toBeNull();
     expect(computeTtfb(null)).toBeNull();
+  });
+});
+
+/**
+ * The collector streams shifts through `ClsAccumulator` instead of retaining
+ * them, so these two implementations must agree exactly or CLS silently changes
+ * meaning depending on how long a tab has been open.
+ *
+ * Randomised rather than hand-written, deliberately: the interesting cases are
+ * the session-window boundaries (a gap just under vs just over 1s, a span
+ * crossing 5s), and enumerating those by hand is how the INP bug survived.
+ */
+describe('ClsAccumulator agrees with computeCls', () => {
+  /** Deterministic PRNG — a seeded sequence stays reproducible on failure. */
+  function rng(seed: number): () => number {
+    let state = seed;
+    return () => {
+      state = (state * 1103515245 + 12345) & 0x7fffffff;
+      return state / 0x7fffffff;
+    };
+  }
+
+  function sequence(random: () => number, length: number): LayoutShiftEntry[] {
+    const shifts: LayoutShiftEntry[] = [];
+    let t = 0;
+    for (let i = 0; i < length; i += 1) {
+      // Gaps straddle the 1s window break so both branches are exercised.
+      t += Math.round(random() * 1600);
+      shifts.push({
+        startTime: t,
+        value: Math.round(random() * 1000) / 10000,
+        hadRecentInput: random() < 0.15,
+      });
+    }
+    return shifts;
+  }
+
+  it('matches over many randomised sequences', () => {
+    for (let seed = 1; seed <= 200; seed += 1) {
+      const shifts = sequence(rng(seed), 40);
+      const streamed = new ClsAccumulator();
+      for (const s of shifts) streamed.add(s);
+      expect(streamed.value, `seed ${seed}`).toBe(computeCls(shifts));
+    }
+  });
+
+  it('counts every shift fed in, including ones excluded for recent input', () => {
+    const acc = new ClsAccumulator();
+    acc.add({ startTime: 10, value: 0.1, hadRecentInput: false });
+    acc.add({ startTime: 20, value: 0.9, hadRecentInput: true });
+    expect(acc.count).toBe(2);
+    expect(acc.value).toBe(0.1);
+  });
+
+  it('reset returns it to a fresh window', () => {
+    const acc = new ClsAccumulator();
+    acc.add({ startTime: 10, value: 0.4, hadRecentInput: false });
+    acc.reset();
+    expect(acc.value).toBe(0);
+    expect(acc.count).toBe(0);
+  });
+});
+
+describe('computeInp with a pruned interaction set', () => {
+  const interactions = (durations: readonly number[]): InteractionEntry[] =>
+    durations.map((duration, i) => ({ interactionId: (i + 1) * 7, duration }));
+
+  it('picks the same value from the slowest N as from the full set', () => {
+    // 500 interactions puts the percentile index at min(9, 10) = 9, its ceiling.
+    const durations = Array.from({ length: 500 }, (_, i) => 1000 - i);
+    const full = computeInp(interactions(durations));
+
+    const slowestOnly = interactions(durations)
+      .sort((a, b) => b.duration - a.duration)
+      .slice(0, MAX_INTERACTIONS_TO_CONSIDER);
+    const pruned = computeInp(slowestOnly, durations.length);
+
+    expect(pruned.value).toBe(full.value);
+    expect(pruned.count).toBe(full.count);
+  });
+
+  it('without the total, a pruned set collapses to reporting its maximum', () => {
+    // The regression this parameter exists to prevent, pinned so it stays visible.
+    const durations = Array.from({ length: 500 }, (_, i) => 1000 - i);
+    const slowestOnly = interactions(durations)
+      .sort((a, b) => b.duration - a.duration)
+      .slice(0, MAX_INTERACTIONS_TO_CONSIDER);
+
+    expect(computeInp(slowestOnly).value).toBe(1000);
+    expect(computeInp(slowestOnly, 500).value).toBe(991);
+  });
+
+  it('never indexes past the entries it was given', () => {
+    const result = computeInp(interactions([300, 200]), 10_000);
+    expect(result.value).toBe(200);
+  });
+
+  it('ignores a total lower than the retained count', () => {
+    const durations = Array.from({ length: 60 }, (_, i) => 100 - i);
+    expect(computeInp(interactions(durations), 1).value).toBe(
+      computeInp(interactions(durations)).value,
+    );
   });
 });

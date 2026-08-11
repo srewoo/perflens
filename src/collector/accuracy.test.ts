@@ -505,7 +505,7 @@ describe('the harness itself', () => {
     const po = new PerformanceObserver((list) => {
       seen.push(...(list.getEntries() as unknown as FakeEntry[]));
     });
-    po.observe({ type: 'event', durationThreshold: 40 } as PerformanceObserverInit);
+    po.observe({ type: 'event', durationThreshold: 40 });
 
     env.emit(interactions([8, 100]));
     expect(seen).toHaveLength(1);

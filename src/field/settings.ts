@@ -1,3 +1,5 @@
+import { debugNote } from '../shared/debug';
+
 /**
  * Consent and credentials for the CrUX field lookup (PRD R-P1).
  *
@@ -21,20 +23,38 @@ export const NO_FIELD_ACCESS: FieldSettings = { consented: false, apiKey: null }
 
 export async function getFieldSettings(): Promise<FieldSettings> {
   try {
-    const got = await chrome.storage.local.get([CONSENT_KEY, API_KEY]);
+    // Typed as unknown, not left as chrome's `any`: this reads a credential, and
+    // the shape checks below are the only thing standing between stored junk and
+    // a request that thinks it has a key.
+    const got: Record<string, unknown> = await chrome.storage.local.get([
+      CONSENT_KEY, API_KEY,
+    ]);
     const key = got[API_KEY];
     return {
       consented: got[CONSENT_KEY] === true,
       apiKey: typeof key === 'string' && key.trim() !== '' ? key.trim() : null,
     };
-  } catch {
+  } catch (error) {
     // Storage unavailable: fail closed. A read error must never be read as consent.
+    debugNote('field settings unreadable — failing closed', error);
     return NO_FIELD_ACCESS;
   }
 }
 
-/** True when a lookup is permitted. The only gate callers should consult. */
-export function fieldEnabled(settings: FieldSettings): boolean {
+/** Settings that have passed `fieldEnabled` — the key is known to be present. */
+export interface AuthorisedFieldSettings extends FieldSettings {
+  readonly apiKey: string;
+}
+
+/**
+ * True when a lookup is permitted. The only gate callers should consult.
+ *
+ * Written as a type predicate so passing the gate also narrows `apiKey` to a
+ * string. Callers used to assert `settings.apiKey as string` right after checking
+ * this, which is the same reasoning with none of the enforcement — and it would
+ * have sent the literal string "null" as a credential if the gate ever changed.
+ */
+export function fieldEnabled(settings: FieldSettings): settings is AuthorisedFieldSettings {
   return settings.consented && settings.apiKey !== null;
 }
 

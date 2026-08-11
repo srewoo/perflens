@@ -36,7 +36,7 @@ export function analyzeResources(
   context: ResourceContext = {},
 ): ResourceAnalysis {
   const byCat = new Map<ResourceCategory, MutableRollup>();
-  let thirdParty = blankRollup('third-party');
+  const thirdParty = blankRollup('third-party');
   let pageWeight = 0;
   let blindSpots = 0;
 

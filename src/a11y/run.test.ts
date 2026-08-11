@@ -25,7 +25,7 @@ describe('A11y Scan Runner (chrome.scripting execution)', () => {
     const mockExecuteScript = chrome.scripting.executeScript as unknown as ReturnType<typeof vi.fn>;
 
     mockExecuteScript
-      .mockResolvedValueOnce([] as unknown as never)
+      .mockResolvedValueOnce([] as unknown)
       .mockResolvedValueOnce([
         {
           frameId: 0,
@@ -34,7 +34,7 @@ describe('A11y Scan Runner (chrome.scripting execution)', () => {
             passNodeCount: 42,
           },
         },
-      ] as unknown as never);
+      ] as unknown);
 
     const res = await runA11yScan(101);
 
@@ -53,8 +53,8 @@ describe('A11y Scan Runner (chrome.scripting execution)', () => {
     const mockExecuteScript = chrome.scripting.executeScript as unknown as ReturnType<typeof vi.fn>;
 
     mockExecuteScript
-      .mockResolvedValueOnce([] as unknown as never)
-      .mockResolvedValueOnce([] as unknown as never);
+      .mockResolvedValueOnce([] as unknown)
+      .mockResolvedValueOnce([] as unknown);
 
     const res = await runA11yScan(101);
 

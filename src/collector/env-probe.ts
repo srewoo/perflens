@@ -53,7 +53,7 @@ function detect(): EnvHints {
   if (w['__vite_plugin_react_preamble_installed__']) devGlobals.push('vite-react-preamble');
 
   // HMR / dev-server client scripts.
-  const scripts = Array.from(document.querySelectorAll('script[src]')) as HTMLScriptElement[];
+  const scripts = Array.from(document.querySelectorAll<HTMLScriptElement>('script[src]'));
   const hmr = scripts.some((s) =>
     /(@vite\/client|webpack-dev-server|sockjs-node|__webpack_hmr|@react-refresh|hot-update)/.test(
       s.src,

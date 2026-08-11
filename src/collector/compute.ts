@@ -90,6 +90,63 @@ export function computeCls(shifts: readonly LayoutShiftEntry[]): number {
   return round3(max);
 }
 
+/**
+ * The session-window CLS algorithm as a streaming accumulator.
+ *
+ * Identical maths to `computeCls`, fed one entry at a time. It exists because the
+ * array form requires the collector to retain every layout shift for the lifetime
+ * of the page, and an always-on content script on a long-lived SPA will accumulate
+ * them indefinitely. The window rules only ever look at the previous shift's
+ * timestamp and the current window's start, so nothing older than the open window
+ * is needed — retaining it bought nothing but memory.
+ *
+ * `clsAgreesWithComputeCls` in compute.test.ts pins the two implementations
+ * together over randomised sequences, so this cannot silently drift.
+ */
+export class ClsAccumulator {
+  private sessionValue = 0;
+  private sessionStart = 0;
+  private sessionPrev = 0;
+  private max = 0;
+  private started = false;
+  private seen = 0;
+
+  add(shift: LayoutShiftEntry): void {
+    this.seen += 1;
+    if (shift.hadRecentInput) return;
+    const gap = shift.startTime - this.sessionPrev;
+    const span = shift.startTime - this.sessionStart;
+    if (this.started && gap < 1000 && span < 5000) {
+      this.sessionValue += shift.value;
+    } else {
+      this.sessionValue = shift.value;
+      this.sessionStart = shift.startTime;
+      this.started = true;
+    }
+    this.sessionPrev = shift.startTime;
+    if (this.sessionValue > this.max) this.max = this.sessionValue;
+  }
+
+  /** Largest session-window sum observed, rounded as `computeCls` rounds. */
+  get value(): number {
+    return round3(this.max);
+  }
+
+  /** How many shifts have been fed in, including ones excluded for recent input. */
+  get count(): number {
+    return this.seen;
+  }
+
+  reset(): void {
+    this.sessionValue = 0;
+    this.sessionStart = 0;
+    this.sessionPrev = 0;
+    this.max = 0;
+    this.started = false;
+    this.seen = 0;
+  }
+}
+
 export interface LongTaskEntry {
   readonly startTime: number;
   readonly duration: number;
@@ -141,7 +198,17 @@ export function computeTbt(longTasks: readonly LongTaskEntry[], windowEnd: numbe
  * but reporting `null` would mark the run `provisional`, which would tell the
  * user "you haven't interacted yet" when they demonstrably have.
  */
-export function computeInp(interactions: readonly InteractionEntry[]): {
+export function computeInp(
+  interactions: readonly InteractionEntry[],
+  /**
+   * Distinct interactions actually observed, when that is more than the number
+   * passed in. The percentile index depends on the *total* count, so a caller
+   * that retains only the slowest interactions (which is all the index can ever
+   * reach — see below) must still report how many there were, or a long session
+   * silently collapses back to reporting its maximum.
+   */
+  totalInteractionCount?: number,
+): {
   value: number | null;
   count: number;
 } {
@@ -154,13 +221,26 @@ export function computeInp(interactions: readonly InteractionEntry[]): {
     }
   }
 
-  const count = worstPerInteraction.size;
-  if (count === 0) return { value: null, count: 0 };
+  const retained = worstPerInteraction.size;
+  if (retained === 0) return { value: null, count: 0 };
+  // Never below what we were handed: a caller that under-reports its own total
+  // must not be able to push the index past the entries that exist.
+  const count = Math.max(retained, totalInteractionCount ?? retained);
 
   const slowestFirst = [...worstPerInteraction.values()].sort((a, b) => b - a);
   const index = Math.min(slowestFirst.length - 1, Math.min(9, Math.floor(count / 50)));
   return { value: Math.round(slowestFirst[index] as number), count };
 }
+
+/**
+ * Interactions worth retaining to compute INP exactly.
+ *
+ * The percentile index is `min(9, floor(count / 50))`, so it can never reach past
+ * the tenth-slowest interaction however long the session runs. Keeping more than
+ * that changes no result — web-vitals caps at the same number for the same
+ * reason.
+ */
+export const MAX_INTERACTIONS_TO_CONSIDER = 10;
 
 export function computeTtfb(nav: NavLike | null): number | null {
   return nav ? round0(Math.max(0, nav.responseStart - activationOffset(nav))) : null;

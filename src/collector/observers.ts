@@ -1,24 +1,50 @@
 import type {
   CollectorSnapshot,
   EnvHints,
-  HeadSignals,
   ResourceEntry,
 } from '../shared/messages';
 import type { LcpElement } from '../shared/types';
 import {
-  activationOffset, computeCls, computeInp, computeLcp, computeNavTiming, computeTbt,
+  ClsAccumulator, MAX_INTERACTIONS_TO_CONSIDER,
+  activationOffset, computeInp, computeLcp, computeNavTiming, computeTbt,
   computeTtfb, msToS,
-  type InteractionEntry, type LayoutShiftEntry, type NavLike,
+  type NavLike,
 } from './compute';
+import { debugNote } from '../shared/debug';
+import type {
+  InteractionTiming, LargestContentfulPaint, LayoutShift, LongAnimationFrameTiming,
+  NavigatorWithConnection, NavigatorWithMemory, ResourceTimingWithBlocking,
+} from './dom-types';
 import { describeElement, selectorFor } from './element';
+import { collectHeadSignals } from './page-signals';
+import { sanitizeEnvHints } from './env-hints';
 import { aggregateLoaf, type LoafFrame } from './attribution';
 import {
   computeInpPhases, computeLcpSubparts, rankShiftSources,
   type InteractionTimingLike, type ShiftSource,
 } from './attribution-metrics';
 
+/**
+ * Retention caps for the collector's buffers.
+ *
+ * Every one of these exists for the same reason: this runs in an always-on
+ * content script on every page, and a page that is never navigated away from —
+ * a dashboard, a board, an editor — keeps emitting entries for as long as the
+ * tab is open. An unbounded buffer here is how an observer becomes the
+ * performance problem it was built to find.
+ *
+ * Each cap is chosen so the *reported* value cannot change: shifts are folded
+ * into a streaming accumulator, interactions are capped at the furthest index
+ * the INP percentile can reach, long tasks are retained oldest-first because TBT
+ * only counts the load window, and shift sources are aggregated per element the
+ * same way `rankShiftSources` would have aggregated them anyway.
+ */
 /** Long frames retained per window — see `pruneLoaf`. */
 const MAX_FRAMES = 200;
+/** Distinct elements retained for CLS attribution; the UI ranks and shows three. */
+const MAX_SHIFT_SOURCES = 200;
+/** Long tasks retained per window — see `pruneLongTasks`. */
+const MAX_LONG_TASKS = 300;
 
 /** Whether this browser reports a PerformanceObserver entry type at all. */
 function supportsEntryType(type: string): boolean {
@@ -48,17 +74,41 @@ export class Collector {
   /** LCP is final at the first user interaction — matches web-vitals. */
   private lcpFinal = false;
   private fcp: number | null = null; // ms
-  private shifts: LayoutShiftEntry[] = [];
-  private interactions: InteractionEntry[] = [];
   /**
-   * Full timing for each interaction, kept alongside the reduced entries so the
-   * winning interaction can be broken into its phases. Keyed by interactionId, and
-   * only the longest event per interaction is retained — that is the one whose
-   * phases INP actually reports.
+   * CLS as a running total rather than a buffer of shifts. The session-window
+   * rules only ever consult the previous shift and the open window's start, so
+   * the history behind that was pure cost — see `ClsAccumulator`.
+   */
+  private readonly cls = new ClsAccumulator();
+  /**
+   * Full timing for the interactions that can still affect INP, keyed by
+   * interactionId. Only the longest event per interaction is retained — that is
+   * the one whose phases INP reports — and only the slowest
+   * `MAX_INTERACTIONS_TO_CONSIDER` interactions are kept, which is as far as the
+   * percentile index can ever reach.
    */
   private interactionTiming = new Map<number, InteractionTimingLike & { duration: number }>();
-  /** Elements that moved, accumulated across the window for CLS attribution. */
-  private shiftSources: ShiftSource[] = [];
+  /**
+   * Distinct interactions observed in this window, including any since pruned.
+   * INP's percentile index is derived from the total, so the count has to outlive
+   * the entries themselves.
+   */
+  private interactionCount = 0;
+  /**
+   * Highest interactionId seen. Chrome allocates these in increasing order per
+   * document, so this counts each interaction exactly once in O(1) without a set
+   * of every id ever seen — and, unlike checking the retained map, it cannot
+   * double-count an interaction that has already been pruned.
+   */
+  private highestInteractionId = 0;
+  /**
+   * Elements that moved, totalled per element for CLS attribution.
+   *
+   * A map rather than an append-only list: `rankShiftSources` sums by selector
+   * anyway, so aggregating on the way in is the same answer, bounded by the
+   * number of distinct elements instead of the number of shifts.
+   */
+  private shiftSources = new Map<string, ShiftSource>();
   private longTasks: { startTime: number; duration: number }[] = [];
   private loafFrames: LoafFrame[] = [];
   /** False when the browser has no Long Animation Frame API at all. */
@@ -106,7 +156,7 @@ export class Collector {
    */
   private observeBackForwardCache(): void {
     window.addEventListener('pageshow', (e) => {
-      if (!(e as PageTransitionEvent).persisted) return;
+      if (!(e).persisted) return;
       this.restoredFromCache = true;
       this.startNewWindow();
     });
@@ -199,31 +249,44 @@ export class Collector {
     this.lcpElement = null;
     this.lcpFinal = false;
     this.fcp = null;
-    this.shifts = [];
-    this.interactions = [];
+    this.cls.reset();
     this.interactionTiming.clear();
-    this.shiftSources = [];
+    this.interactionCount = 0;
+    this.highestInteractionId = 0;
+    this.shiftSources.clear();
     this.lcpUrl = null;
     this.longTasks = [];
     this.loafFrames = [];
   }
 
-  /** The MAIN-world probe posts framework/build hints here (PRD F7). */
+  /**
+   * The MAIN-world probe posts framework/build hints here (PRD F7).
+   *
+   * `window.postMessage` is not a private channel: it is the page's own message
+   * bus, and the isolated world cannot tell our probe's message from one the page
+   * sent itself. So the payload is validated and clamped rather than trusted.
+   * Without that, any site could declare itself a development build — which
+   * suppresses the score outright — and so decline to be graded, or inject
+   * arbitrary strings and unbounded arrays into a record PerfLens then stores.
+   */
   private listenForEnvHints(): void {
     window.addEventListener('message', (e: MessageEvent) => {
-      const d = e.data as { source?: string; hints?: EnvHints } | null;
-      if (e.source === window && d?.source === 'perflens-env' && d.hints) {
-        this.env = d.hints;
-      }
+      const d = e.data as { source?: string; hints?: unknown } | null;
+      if (e.source !== window || d?.source !== 'perflens-env') return;
+      const hints = sanitizeEnvHints(d.hints);
+      if (hints) this.env = hints;
     });
   }
 
   private safeObserve(type: string, cb: (list: PerformanceObserverEntryList) => void): void {
     try {
       const po = new PerformanceObserver(cb);
-      po.observe({ type, buffered: true } as PerformanceObserverInit);
-    } catch {
-      // Entry type unsupported in this browser — degrade silently (PRD R9).
+      po.observe({ type, buffered: true });
+    } catch (error) {
+      // Entry type unsupported in this browser — degrade silently (PRD R9). The
+      // section it feeds is then absent rather than empty, so the user is never
+      // told "nothing happened" when the truth is "this browser cannot tell you".
+      debugNote(`observer unsupported: ${type}`, error);
     }
   }
 
@@ -264,7 +327,7 @@ export class Collector {
     this.safeObserve('layout-shift', (list) => {
       for (const entry of list.getEntries() as unknown as LayoutShift[]) {
         if (entry.startTime < this.windowStart) continue;
-        this.shifts.push({
+        this.cls.add({
           startTime: entry.startTime - this.windowStart,
           value: entry.value,
           hadRecentInput: entry.hadRecentInput,
@@ -272,34 +335,79 @@ export class Collector {
         for (const source of entry.sources ?? []) {
           const node = source.node ?? null;
           if (!node || node.nodeType !== 1) continue;
-          const el = node as Element;
-          this.shiftSources.push({
-            selector: selectorFor(el),
-            label: describeElement(el),
-            value: entry.value,
-          });
+          this.recordShiftSource(node as Element, entry.value);
         }
       }
     });
   }
 
+  /** Add an element's movement to its running total (see `shiftSources`). */
+  private recordShiftSource(el: Element, value: number): void {
+    const selector = selectorFor(el);
+    const existing = this.shiftSources.get(selector);
+    if (existing) {
+      this.shiftSources.set(selector, { ...existing, value: existing.value + value });
+      return;
+    }
+    // Only a genuinely new element can grow the map, so the cap is checked here.
+    if (this.shiftSources.size >= MAX_SHIFT_SOURCES) this.pruneShiftSources();
+    this.shiftSources.set(selector, {
+      selector,
+      label: describeElement(el),
+      value,
+    });
+  }
+
+  /**
+   * Drop the elements that moved least, keeping half the cap.
+   *
+   * Halving rather than trimming to exactly the cap keeps this from running on
+   * every subsequent insert once a page with many shifting elements reaches the
+   * limit. Only the top few are ever displayed, so the discarded tail could not
+   * have surfaced.
+   */
+  private pruneShiftSources(): void {
+    const strongest = [...this.shiftSources.values()]
+      .sort((a, b) => b.value - a.value)
+      .slice(0, Math.floor(MAX_SHIFT_SOURCES / 2));
+    this.shiftSources.clear();
+    for (const source of strongest) this.shiftSources.set(source.selector, source);
+  }
+
   private observeInp(): void {
     this.safeObserve('event', (list) => {
       for (const entry of list.getEntries() as InteractionTiming[]) {
-        if (entry.interactionId && entry.startTime >= this.windowStart) {
-          this.interactions.push({ interactionId: entry.interactionId, duration: entry.duration });
-          const previous = this.interactionTiming.get(entry.interactionId);
-          if (!previous || entry.duration > previous.duration) {
-            this.interactionTiming.set(entry.interactionId, {
-              startTime: entry.startTime - this.windowStart,
-              duration: entry.duration,
-              processingStart: entry.processingStart - this.windowStart,
-              processingEnd: entry.processingEnd - this.windowStart,
-            });
-          }
+        if (!entry.interactionId || entry.startTime < this.windowStart) continue;
+        if (entry.interactionId > this.highestInteractionId) {
+          this.highestInteractionId = entry.interactionId;
+          this.interactionCount += 1;
+        }
+        const previous = this.interactionTiming.get(entry.interactionId);
+        if (!previous || entry.duration > previous.duration) {
+          this.interactionTiming.set(entry.interactionId, {
+            startTime: entry.startTime - this.windowStart,
+            duration: entry.duration,
+            processingStart: entry.processingStart - this.windowStart,
+            processingEnd: entry.processingEnd - this.windowStart,
+          });
         }
       }
+      this.pruneInteractions();
     });
+  }
+
+  /**
+   * Keep only the slowest interactions INP can still select. `interactionCount`
+   * carries the true total forward, so discarding the fast tail cannot move the
+   * percentile index.
+   */
+  private pruneInteractions(): void {
+    if (this.interactionTiming.size <= MAX_INTERACTIONS_TO_CONSIDER) return;
+    const slowest = [...this.interactionTiming.entries()]
+      .sort(([, a], [, b]) => b.duration - a.duration)
+      .slice(0, MAX_INTERACTIONS_TO_CONSIDER);
+    this.interactionTiming.clear();
+    for (const [id, timing] of slowest) this.interactionTiming.set(id, timing);
   }
 
   private observeLongTasks(): void {
@@ -311,7 +419,22 @@ export class Collector {
           duration: entry.duration,
         });
       }
+      this.pruneLongTasks();
     });
+  }
+
+  /**
+   * Retain the *earliest* long tasks, unlike every other buffer here.
+   *
+   * TBT counts only tasks that start before `loadEventEnd`, so the oldest entries
+   * are the ones the score depends on and a task arriving hours into an open tab
+   * cannot affect it at all. Dropping the newest therefore keeps TBT exact; it
+   * only shortens the long-task list the panel displays, which is a load-window
+   * view in the first place.
+   */
+  private pruneLongTasks(): void {
+    if (this.longTasks.length <= MAX_LONG_TASKS) return;
+    this.longTasks.length = MAX_LONG_TASKS;
   }
 
   /**
@@ -351,7 +474,7 @@ export class Collector {
   }
 
   private nav(): NavLike | null {
-    const n = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const n = performance.getEntriesByType('navigation')[0];
     return n ?? null;
   }
 
@@ -366,11 +489,28 @@ export class Collector {
     return 'unknown';
   }
 
+  /**
+   * INP over the interactions still retained, told the true total so pruning the
+   * fast tail cannot move the percentile index.
+   */
+  private inp(): { value: number | null; count: number } {
+    const entries = [...this.interactionTiming.entries()].map(([interactionId, timing]) => ({
+      interactionId,
+      duration: timing.duration,
+    }));
+    return computeInp(entries, this.interactionCount);
+  }
+
   /** Snapshot the current buffered state for a UI surface. */
   snapshot(): CollectorSnapshot {
     const nav = this.nav();
     const afterLoad = nav ? nav.loadEventEnd > 0 : false;
-    const inp = computeInp(this.interactions);
+    const inp = this.inp();
+    // Read once and share: four separate scans of the resource timeline was four
+    // full copies of it per snapshot, on a surface that re-reads every second.
+    const resourceEntries = performance.getEntriesByType(
+      'resource',
+    );
     // A prerendered page began loading before the user asked for it, so paint
     // times are rebased on activation. Irrelevant once a new window has opened.
     const offset = this.windowStart === 0 ? activationOffset(nav) : 0;
@@ -384,15 +524,15 @@ export class Collector {
           lcp !== null && ttfb !== null && !this.softNav && !this.restoredFromCache
             ? computeLcpSubparts(lcp, ttfb, this.lcpResource(), 0)
             : null,
-        inp: this.worstInteractionPhases(),
-        cls: rankShiftSources(this.shiftSources),
+        inp: this.worstInteractionPhases(inp.value),
+        cls: rankShiftSources([...this.shiftSources.values()]),
       },
       url: location.href,
       title: document.title,
       origin: location.origin,
       lcp: msToS(lcp),
       fcp: msToS(rebase(this.fcp, offset)),
-      cls: this.shifts.length === 0 && this.fcp === null ? null : computeCls(this.shifts),
+      cls: this.cls.count === 0 && this.fcp === null ? null : this.cls.value,
       inp: inp.value,
       ttfb,
       // TBT is only meaningful once the page has finished loading, and only over
@@ -420,7 +560,7 @@ export class Collector {
       deviceCores: navigator.hardwareConcurrency ?? null,
       deviceMemoryGb: (navigator as NavigatorWithMemory).deviceMemory ?? null,
       network: this.network(),
-      resources: this.resources(),
+      resources: this.resources(resourceEntries),
       longTasks: this.longTasks.map((l) => ({ startTime: Math.round(l.startTime), duration: Math.round(l.duration) })),
       // Null, not an empty summary, when the browser cannot attribute at all —
       // "no blocking scripts" and "this browser can't tell you" differ.
@@ -429,7 +569,7 @@ export class Collector {
       loaded: afterLoad,
       observedMs: Math.round(performance.now() - this.windowStart),
       https: location.protocol === 'https:',
-      headSignals: this.headSignals(),
+      headSignals: collectHeadSignals(resourceEntries, this.lcpUrl),
     };
   }
 
@@ -458,18 +598,26 @@ export class Collector {
    * discard outliers, and breaking down an interaction the score ignored would
    * send the user after the wrong handler.
    */
-  private worstInteractionPhases(): ReturnType<typeof computeInpPhases> | null {
-    const inp = computeInp(this.interactions);
-    if (inp.value === null) return null;
+  private worstInteractionPhases(
+    inpValue: number | null,
+  ): ReturnType<typeof computeInpPhases> | null {
+    if (inpValue === null) return null;
+    // Selected by rounded duration rather than object identity because INP is
+    // reported rounded. Ties are indistinguishable by definition — two
+    // interactions that round to the same millisecond are equally valid answers —
+    // but the longest is picked so the choice is at least deterministic, rather
+    // than depending on Map insertion order.
+    let best: (InteractionTimingLike & { duration: number }) | null = null;
     for (const timing of this.interactionTiming.values()) {
-      if (Math.round(timing.duration) === inp.value) return computeInpPhases(timing);
+      if (Math.round(timing.duration) !== inpValue) continue;
+      if (!best || timing.duration > best.duration) best = timing;
     }
-    return null;
+    return best ? computeInpPhases(best) : null;
   }
 
-  private resources(): ResourceEntry[] {
+  private resources(entries: readonly PerformanceResourceTiming[]): ResourceEntry[] {
     const origin = location.origin;
-    return (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).map((e) => {
+    return entries.map((e) => {
       let crossOrigin = false;
       try {
         crossOrigin = new URL(e.name).origin !== origin;
@@ -492,326 +640,8 @@ export class Collector {
     });
   }
 
-  /**
-   * Cheap DOM signals, read fresh on every snapshot. The image geometry checks
-   * (below-fold lazy loading, rendered-vs-intrinsic size, aspect ratio) need
-   * layout, so they are read here rather than at document_start.
-   */
-  /**
-   * `target="_blank"` without `rel="noopener"` lets the opened page reach back
-   * through `window.opener`. Modern Chrome implies noopener for `_blank`, but the
-   * markup is still a real portability and security defect, and the check costs
-   * one selector.
-   */
-  private unsafeBlankLinks(): number {
-    const links = document.querySelectorAll<HTMLAnchorElement>('a[target="_blank"][href]');
-    let unsafe = 0;
-    for (const link of links) {
-      const rel = (link.getAttribute('rel') ?? '').toLowerCase();
-      if (!rel.includes('noopener') && !rel.includes('noreferrer')) unsafe += 1;
-    }
-    return unsafe;
-  }
-
-  /**
-   * Counted from Resource Timing rather than the DOM: it sees every subresource
-   * actually fetched, including ones injected by script, which a markup scan
-   * would miss entirely.
-   */
-  private mixedContentCount(): number {
-    if (location.protocol !== 'https:') return 0;
-    let count = 0;
-    for (const entry of performance.getEntriesByType('resource')) {
-      if (entry.name.startsWith('http://')) count += 1;
-    }
-    return count;
-  }
-
-  /**
-   * HTTP version per resource, from `nextHopProtocol`.
-   *
-   * Only counted for same-origin resources: the protocol a third party serves on
-   * is not the page owner's to fix, and flagging it would produce a permanently
-   * failing check nobody can act on. Cross-origin entries also report an empty
-   * string without Timing-Allow-Origin, which would otherwise read as "legacy".
-   */
-  private protocolSignals(): { legacyProtocolCount: number; requestCount: number } {
-    const origin = location.origin;
-    let legacy = 0;
-    let count = 0;
-    for (const entry of performance.getEntriesByType('resource') as PerformanceResourceTiming[]) {
-      count += 1;
-      let sameOrigin = true;
-      try {
-        sameOrigin = new URL(entry.name).origin === origin;
-      } catch {
-        sameOrigin = true;
-      }
-      if (!sameOrigin) continue;
-      const protocol = entry.nextHopProtocol;
-      // Empty means unknown (cached, or not exposed) — not a failure.
-      if (protocol && !/^h[23]/.test(protocol)) legacy += 1;
-    }
-    return { legacyProtocolCount: legacy, requestCount: count };
-  }
-
-  /**
-   * Third-party origins, and how many of them the page gave the browser a head
-   * start on. A `preconnect` saves a full DNS + TCP + TLS round trip, which on a
-   * slow connection is the cheapest win available.
-   */
-  private thirdPartySignals(): { thirdPartyOrigins: number; unhintedThirdPartyOrigins: number } {
-    const own = location.origin;
-    const origins = new Set<string>();
-    for (const entry of performance.getEntriesByType('resource')) {
-      try {
-        const o = new URL(entry.name).origin;
-        if (o !== own && /^https?:/.test(o)) origins.add(o);
-      } catch {
-        /* opaque URL */
-      }
-    }
-    const hinted = new Set<string>();
-    for (const link of document.querySelectorAll<HTMLLinkElement>(
-      'link[rel="preconnect"], link[rel="dns-prefetch"]',
-    )) {
-      try {
-        hinted.add(new URL(link.href, location.href).origin);
-      } catch {
-        /* unparseable href */
-      }
-    }
-    let unhinted = 0;
-    for (const o of origins) if (!hinted.has(o)) unhinted += 1;
-    return { thirdPartyOrigins: origins.size, unhintedThirdPartyOrigins: unhinted };
-  }
-
-  /**
-   * `@font-face` rules with no `font-display`, which default to `auto` — meaning
-   * Chrome blocks text for up to 3 seconds waiting for the font.
-   *
-   * Only same-origin stylesheets can be read: touching `cssRules` on a
-   * cross-origin sheet throws a SecurityError, so those are skipped rather than
-   * guessed at.
-   */
-  private fontsWithoutDisplay(): number {
-    let missing = 0;
-    for (const sheet of Array.from(document.styleSheets)) {
-      let rules: CSSRuleList;
-      try {
-        rules = sheet.cssRules;
-      } catch {
-        continue; // cross-origin sheet — genuinely unreadable
-      }
-      for (const rule of Array.from(rules)) {
-        if (rule.constructor.name !== 'CSSFontFaceRule' && !/^@font-face/.test(rule.cssText)) {
-          continue;
-        }
-        if (!/font-display/i.test(rule.cssText)) missing += 1;
-      }
-    }
-    return missing;
-  }
-
-  /**
-   * True when the LCP element is an image that was not preloaded. Preloading the
-   * LCP image is the standard fix for a large `resourceLoadDelay`, so this check
-   * exists to pair with that phase of the attribution breakdown.
-   */
-  private lcpImageNotPreloaded(): boolean {
-    if (!this.lcpUrl) return false;
-    for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="preload"]')) {
-      try {
-        if (new URL(link.href, location.href).href === this.lcpUrl) return false;
-      } catch {
-        /* unparseable href */
-      }
-    }
-    return true;
-  }
-
-  private headSignals(): HeadSignals {
-    const imgs = Array.from(document.images);
-    const fold = window.innerHeight || 800;
-    const belowFold: string[] = [];
-    const renderedSmaller: string[] = [];
-    let wrongAspect = 0;
-
-    for (const img of imgs) {
-      let box: DOMRect;
-      try {
-        box = img.getBoundingClientRect();
-      } catch {
-        continue;
-      }
-      const lazy = img.loading === 'lazy' || img.getAttribute('loading') === 'lazy';
-      if (box.top > fold && !lazy && img.currentSrc) belowFold.push(img.currentSrc);
-
-      const iw = img.naturalWidth;
-      const ih = img.naturalHeight;
-      if (iw > 0 && ih > 0 && box.width > 0 && box.height > 0) {
-        const dpr = window.devicePixelRatio || 1;
-        if (box.width * dpr < iw * 0.5 && box.height * dpr < ih * 0.5 && img.currentSrc) {
-          renderedSmaller.push(img.currentSrc);
-        }
-        const intrinsic = iw / ih;
-        const rendered = box.width / box.height;
-        if (Math.abs(rendered - intrinsic) / intrinsic > 0.1) wrongAspect += 1;
-      }
-    }
-
-    const viewport = document
-      .querySelector('meta[name="viewport"]')
-      ?.getAttribute('content') ?? '';
-    const description = document
-      .querySelector('meta[name="description"]')
-      ?.getAttribute('content') ?? '';
-    const robots = (
-      document.querySelector('meta[name="robots"]')?.getAttribute('content') ?? ''
-    ).toLowerCase();
-
-    return {
-      hasTitle: document.title.trim().length > 0,
-      hasMetaDescription: !!document.querySelector('meta[name="description"]'),
-      hasLangAttr: !!document.documentElement.getAttribute('lang'),
-      hasViewportMeta: !!document.querySelector('meta[name="viewport"]'),
-
-      hasCanonical: !!document.querySelector('link[rel="canonical"]'),
-      h1Count: document.querySelectorAll('h1').length,
-      noindex: robots.includes('noindex'),
-      hasStructuredData:
-        !!document.querySelector('script[type="application/ld+json"]') ||
-        !!document.querySelector('[itemscope][itemtype]'),
-      hasOpenGraph:
-        !!document.querySelector('meta[property="og:title"]') &&
-        !!document.querySelector('meta[property="og:image"]'),
-      hasFavicon: !!document.querySelector(
-        'link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="shortcut icon"]',
-      ),
-      titleLength: document.title.trim().length,
-      descriptionLength: description.trim().length,
-
-      // `maximum-scale=1` blocks pinch-zoom just as effectively as
-      // `user-scalable=no`, so both count.
-      blocksZoom:
-        /user-scalable\s*=\s*(no|0)/i.test(viewport) ||
-        /maximum-scale\s*=\s*1(\.0+)?\b/i.test(viewport),
-      unsafeBlankLinks: this.unsafeBlankLinks(),
-      javascriptLinks: document.querySelectorAll('a[href^="javascript:"]').length,
-      domElements: document.querySelectorAll('*').length,
-      domDepth: maxDepth(document.documentElement),
-      hasCharset: !!document.querySelector('meta[charset]') ||
-        !!document.querySelector('meta[http-equiv="Content-Type"]'),
-      blockingHeadScripts: document.head
-        ? Array.from(document.head.querySelectorAll('script[src]')).filter(
-            (s) => !s.hasAttribute('defer') && !s.hasAttribute('async'),
-          ).length
-        : 0,
-      mixedContentCount: this.mixedContentCount(),
-      hasServiceWorker: !!navigator.serviceWorker?.controller,
-
-      ...this.protocolSignals(),
-      ...this.thirdPartySignals(),
-      insecureFormActions: location.protocol === 'https:'
-        ? document.querySelectorAll('form[action^="http://"]').length
-        : 0,
-      duplicateIds: countDuplicateIds(),
-      invalidLang: invalidLangTag(document.documentElement.getAttribute('lang')),
-      viewportMissingWidth:
-        !!document.querySelector('meta[name="viewport"]') &&
-        !/width\s*=\s*device-width/i.test(viewport),
-      nonUtf8Charset: nonUtf8(document.characterSet),
-      invalidStructuredData: countInvalidJsonLd(),
-      fontsWithoutDisplay: this.fontsWithoutDisplay(),
-      lcpImageNotPreloaded: this.lcpImageNotPreloaded(),
-
-      imageCount: imgs.length,
-      imagesMissingAlt: imgs.filter((i) => !i.hasAttribute('alt')).length,
-      imagesMissingDimensions: imgs.filter(
-        (i) => !i.getAttribute('width') || !i.getAttribute('height'),
-      ).length,
-      imagesBelowFoldNotLazy: belowFold.length,
-      belowFoldSamples: belowFold.slice(0, 10),
-      imagesRenderedMuchSmaller: renderedSmaller.length,
-      renderedSmallerSamples: renderedSmaller.slice(0, 10),
-      imagesWrongAspect: wrongAspect,
-    };
-  }
 }
 
-/**
- * Deepest element nesting under `root`. Iterative, not recursive: a pathological
- * DOM is exactly the case this check exists to find, and recursing it would blow
- * the stack in the collector — inside an always-on content script on every page.
- */
-function maxDepth(root: Element | null): number {
-  if (!root) return 0;
-  let depth = 0;
-  let level: Element[] = [root];
-  while (level.length > 0 && depth < 1000) {
-    depth += 1;
-    const next: Element[] = [];
-    for (const el of level) next.push(...el.children);
-    level = next;
-  }
-  return depth;
-}
-
-/** Duplicate `id` attributes — they break aria references and `getElementById`. */
-function countDuplicateIds(): number {
-  const seen = new Set<string>();
-  let duplicates = 0;
-  for (const el of document.querySelectorAll('[id]')) {
-    const id = el.id;
-    if (!id) continue;
-    if (seen.has(id)) duplicates += 1;
-    else seen.add(id);
-  }
-  return duplicates;
-}
-
-/**
- * A `lang` value that is present but not a plausible BCP-47 tag. Deliberately
- * permissive — this catches `lang="english"` and `lang=""`, not exotic-but-valid
- * subtags, because a false failure on a correct tag is worse than a missed one.
- */
-function invalidLangTag(lang: string | null): boolean {
-  if (lang === null) return false; // absence is the `lang` check's business
-  return !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(lang.trim());
-}
-
-/** Anything other than utf-8 invites mojibake and an extra parser restart. */
-function nonUtf8(characterSet: string): boolean {
-  const set = characterSet.trim().toLowerCase();
-  return set !== '' && set !== 'utf-8' && set !== 'utf8';
-}
-
-/**
- * JSON-LD blocks that do not parse, or carry no `@type`. Search engines silently
- * ignore both, so a broken block looks like working structured data until it is
- * parsed — which is exactly what this does.
- */
-function countInvalidJsonLd(): number {
-  let invalid = 0;
-  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
-    const text = script.textContent ?? '';
-    if (text.trim() === '') {
-      invalid += 1;
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(text) as unknown;
-      const items = Array.isArray(parsed) ? parsed : [parsed];
-      const typed = items.some(
-        (item) => typeof item === 'object' && item !== null && '@type' in item,
-      );
-      if (!typed) invalid += 1;
-    } catch {
-      invalid += 1;
-    }
-  }
-  return invalid;
-}
 
 /** Shift a timeline value left by the prerender activation offset. */
 function rebase(value: number | null, offset: number): number | null {
@@ -831,42 +661,4 @@ function routeKey(url: string): string {
   } catch {
     return url;
   }
-}
-
-interface LayoutShift extends PerformanceEntry {
-  readonly value: number;
-  readonly hadRecentInput: boolean;
-  /** The nodes that moved — the whole basis of CLS attribution. */
-  readonly sources?: readonly { readonly node?: Node | null }[];
-}
-/** PerformanceEventTiming + interactionId (not in all TS DOM libs yet). */
-interface InteractionTiming extends PerformanceEntry {
-  readonly interactionId?: number;
-  readonly duration: number;
-  readonly processingStart: number;
-  readonly processingEnd: number;
-}
-/** LCP entry carries the element and resource that painted (not in all TS DOM libs). */
-interface LargestContentfulPaint extends PerformanceEntry {
-  readonly element?: Element | null;
-  /** Resource URL for an image LCP; empty string for a text LCP. */
-  readonly url?: string;
-}
-interface NavigatorWithConnection extends Navigator {
-  connection?: { type?: string; effectiveType?: string };
-}
-interface NavigatorWithMemory extends Navigator {
-  deviceMemory?: number;
-}
-interface ResourceTimingWithBlocking extends PerformanceResourceTiming {
-  readonly renderBlockingStatus?: string;
-}
-/** LoAF entry + script attribution (not in all TS DOM libs yet). */
-interface LongAnimationFrameTiming extends PerformanceEntry {
-  readonly blockingDuration?: number;
-  readonly scripts?: readonly {
-    readonly sourceURL?: string;
-    readonly duration?: number;
-    readonly invoker?: string;
-  }[];
 }
