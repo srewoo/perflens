@@ -1,6 +1,6 @@
 {
   "name": "perflens",
-  "version": "2.1",
+  "version": "2.2",
   "description": "PerfLens — a real-session performance observer for Chrome (MV3). Popup + DevTools panel.",
   "type": "module",
   "private": true,
