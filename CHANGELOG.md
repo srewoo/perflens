@@ -3,6 +3,17 @@
 ## 3.0.0
 
 ### Added
+- **Try without it.** Any finding that names files can reload the page with and without them,
+  twice each way, and show the measured difference beside the estimate.
+- **Try the page while it is slowed.** A slowed-down Cold Run can stay slowed until you press
+  Done, so your own clicks are measured under the same conditions.
+- **Several runs at once.** A Cold Run can be repeated 3 or 5 times and reported as a median
+  with its range.
+- **Phone screen.** A Cold Run can use a phone's screen size, touch input and user agent.
+- **Journey.** Record a flow through a site and get numbers for each page and route change.
+- **Slower than usual.** An optional watch on allowed sites saves a reading of each visit and
+  marks the toolbar icon when a page is clearly slower than it usually is.
+- **Fix check.** After you copy a fix prompt, later readings say whether that finding is gone.
 - Cold Run offers a machine speed (as it is, 2×, 4×, 6× slower) and a network (as it is, Fast
   4G, Slow 4G, 3G), chosen separately.
 - "No network" reloads a page offline, says whether it opens and lists what failed.

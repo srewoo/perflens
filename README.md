@@ -6,9 +6,15 @@ fix first.
 - **Popup:** score, Core Web Vitals and the top findings.
 - **Full report**, in its own window or in DevTools: waterfall, resources, findings, errors,
   memory, unused code, iframes and history.
-- **Cold Run:** reload without the cache, as a slower machine, on a slower network or with no
-  network at all.
-- **Budgets, named runs and shared files**, so a team can hold a page to the same limits.
+- **Cold Run:** reload without the cache, as a slower machine, on a slower network, with a
+  phone's screen or with no network at all. Run it 3 or 5 times for a median, or keep it
+  slowed while you click around so your own interactions are measured there.
+- **Try without it:** reload the page with and without the files a finding names, and see the
+  measured difference beside the estimate.
+- **Journey:** record a flow through a site and get numbers for each page and route change.
+- **Fix check and slowdown watch:** after you copy a fix prompt, later readings say whether the
+  finding is gone. On sites you allow, PerfLens can flag a page that is slower than usual.
+- **Budgets, named runs and shared files**, to hold a page to the same limits over time.
 
 PerfLens is not Lighthouse. Lighthouse loads a page in a controlled lab. PerfLens reads the
 session in front of you, including pages behind a sign-in. The numbers can differ, and
@@ -40,7 +46,11 @@ nothing else: see the [privacy policy](PRIVACY.md).
 
 ## Limits worth knowing
 
-- One reading is a sample. Take several, and use the median in History.
+- One reading is a sample. Run a Cold Run 3 or 5 times and use the median.
+- "Try without it" removes a file completely. That is the most a fix could gain, and the page
+  may not work without the file. It loads each way twice, so small gains read as no real change.
+- A phone screen changes the screen size, touch input and user agent, not the processor. Slow
+  the machine as well for a phone's speed.
 - "4× slower" is relative to your computer, so two people's results are close, not equal.
 - LCP and FCP for a route change need a recent Chrome, and a click or key press that caused it.
 - Unused JavaScript is measured only before Chrome 159. Later versions keep that from extensions, so

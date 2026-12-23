@@ -27,9 +27,20 @@ WHAT YOU GET
 - Unused CSS
 - Accessibility, best-practice and SEO checks, each with its evidence
 
+PROVE A FIX BEFORE YOU WRITE IT
+- Try without it: reload the page with and without a slow file and see the measured difference
+- Run a Cold Run 3 or 5 times and get the median, not one noisy reading
+- After your coding agent applies a fix, PerfLens tells you whether the finding is gone
+
 TEST OTHER CONDITIONS
-Reload the page as a slower machine (2×, 4× or 6×) or on a slower network (Fast 4G, Slow 4G
-or 3G). Choose No network to see whether the page still opens and what breaks.
+Reload the page as a slower machine (2×, 4× or 6×), on a slower network (Fast 4G, Slow 4G
+or 3G) or with a phone's screen. Keep it slowed while you click around, so your own
+interactions are measured on the slow phone. Choose No network to see whether the page still
+opens and what breaks.
+
+FOLLOW A WHOLE FLOW
+Record a journey such as sign in, dashboard, report, and get numbers for every step. Ask
+PerfLens to watch the sites you allow and flag a page that has become slower than usual.
 
 KEEP IT FAST
 - Set a budget per site and see at once when a page goes over it
@@ -54,7 +65,7 @@ checks, and Chrome shows a bar until it is done.
 | `activeTab` | Reads the page the user opens PerfLens on, and only then. |
 | `scripting` | Starts the bundled measuring script, and the bundled axe-core accessibility scan on request. All code ships in the package. |
 | `storage` | Keeps readings, budgets and settings on the device. |
-| `debugger` | The only API that can slow the CPU or network, emulate being offline or measure unused code. Attached when the user starts one of those checks, detached when it ends. It cannot be an optional permission. |
+| `debugger` | The only API that can slow the CPU or network, emulate a phone screen, refuse chosen files for a with-and-without comparison, emulate being offline or measure unused code. Attached when the user starts one of those checks, detached when it ends. It cannot be an optional permission. |
 | `browsingData` (optional) | The "Clear site data" button. Limited to the current origin and confirmed first. |
 | `http://*/*`, `https://*/*` (optional) | Requested per site, or for all sites, when the user asks PerfLens to measure from the start of the page load. |
 

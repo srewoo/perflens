@@ -20,7 +20,11 @@ original. When the two disagree, the owner of the original decides.
 | F9 | Keep history per page, summarise it and compare runs |
 | F10 | Export without a `downloads` permission |
 | F11 | A popup for the verdict, a window and a DevTools panel for the detail |
-| F12 | Prepare a prompt for a coding agent that the user can edit. PerfLens never sends it |
+| F12 | Prepare a prompt for a coding agent that the user can edit. PerfLens never sends it. Remember which findings were sent, and say on later readings whether each is gone |
+| F13 | Measure a finding instead of estimating it: load the page with and without the files it names, in turn, and report a change only when it exceeds the gap between like loads |
+| F14 | Repeat a Cold Run and report the median and range. Optionally keep the slowdown on while the user interacts, and optionally present a phone's screen and user agent |
+| F15 | Record a journey: one set of numbers per page and route change, without reloading |
+| F16 | Optionally save a reading of each visit to an allowed site and flag a page that is slower than its own usual |
 
 ## Measurement
 

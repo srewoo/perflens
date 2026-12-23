@@ -23,9 +23,18 @@ in your browser unless you save or send it yourself.
 | Budgets, theme and other settings | You change them or remove PerfLens |
 | Runs you opened from a teammate's file, and the name you share under | You delete them |
 | Your Chrome UX Report API key, only if you enter one | You switch field data off |
+| Which findings you copied a fix prompt for, for up to 50 pages | You press "Stop checking", or newer ones replace them |
 
 These are kept in Chrome's extension storage, which is not encrypted. Anyone who can use
 your computer account can read them. Removing PerfLens deletes all of it.
+
+If you switch on **Tell me when a page gets slower** in Settings, PerfLens also saves a
+reading of every visit to the sites you have allowed, so it can tell when one is slower than
+usual. It is off until you switch it on, and the readings are part of the 20 per page above.
+
+A Cold Run with **Phone screen** tells the site it is a phone for that one reload, by
+changing the screen size and the browser's user agent. Nothing else about you is changed or
+sent.
 
 ## What leaves your device
 
