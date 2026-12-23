@@ -164,6 +164,7 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
     blocking: snapshot.loaf,
     // Blanked with the metric it explains: an LCP breakdown for a paint that was
     // never trustworthily observed would invite the user to optimise a phantom.
+    loaded: snapshot.loaded,
     attribution: paintReason
       ? { ...snapshot.attribution, lcp: null }
       : snapshot.attribution,

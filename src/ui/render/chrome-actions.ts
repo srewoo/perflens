@@ -6,7 +6,7 @@ import { esc } from '../format';
 export function actions(run: PerfRun, showExport: boolean): string {
   const a11y = run.tags.includes('a11y-scanned');
   const loading = run.tags.includes('loading');
-  const a11yTitle = loading
+  const a11yTitle = loading || !run.loaded
     ? 'Available once the page has finished loading'
     : 'Run an accessibility scan (may affect INP)';
   return `<div class="actions">
@@ -14,7 +14,7 @@ export function actions(run: PerfRun, showExport: boolean): string {
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4v6l4 2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 9a8 8 0 1 1-.3 4.5" stroke-linecap="round"/><path d="M4 4v4h4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Cold Run
     </button>
-    <button class="btn ghost" data-action="a11y" ${a11y || loading ? 'disabled' : ''} title="${a11yTitle}">${a11y ? 'Scanned' : 'A11y scan'}</button>
+    <button class="btn ghost" data-action="a11y" ${a11y || loading || !run.loaded ? 'disabled' : ''} title="${a11yTitle}">${a11y ? 'Scanned' : 'A11y scan'}</button>
     ${run.resources && run.resources.rollups.length > 0 ? `<button class="btn ghost" data-action="resources" title="Resource breakdown">Resources</button>` : ''}
     <button class="btn ghost" data-action="clear" title="Clear this site's data">Clear</button>
     ${showExport ? `<button class="btn ghost" data-action="export" title="Export evidence">Export</button>` : ''}

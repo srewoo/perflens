@@ -50,6 +50,7 @@ function run(over: Partial<PerfRun> & { lcp?: number | null } = {}): PerfRun {
     lcpElement: null,
     blocking: null,
     attribution: { lcp: null, inp: null, cls: [] },
+    loaded: true,
     ...rest,
   };
 }

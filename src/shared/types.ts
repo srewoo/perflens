@@ -240,4 +240,6 @@ export interface PerfRun {
    * which phase of the interaction, and which elements moved.
    */
   readonly attribution: MetricAttribution;
+  /** Document reached load event (gates the A11y scan button until load). */
+  readonly loaded: boolean;
 }

@@ -103,6 +103,7 @@ describe('History Store (chrome.storage.local persistence)', () => {
     lcpElement: null,
     blocking: null,
     attribution: { lcp: null, inp: null, cls: [] },
+    loaded: true,
   };
 
   it('returns an empty array when no history exists for a URL', async () => {
