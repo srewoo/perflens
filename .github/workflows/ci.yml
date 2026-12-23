@@ -1,6 +1,6 @@
 name: CI
 
-# Every quality gate in this repo — strict typecheck, the 482-test suite, and the
+# Every quality gate in this repo — strict typecheck, the test suite, and the
 # NFR-7 accuracy differential against the real web-vitals library — used to depend
 # on a human remembering to run it locally. That is how `"pa ckage"` (a script key
 # with a space in it, which silently broke `npm run package`) survived in the
@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - run: npm ci
@@ -32,6 +32,12 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Install the browsers the end-to-end tests drive
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests in real Chromium
+        run: xvfb-run --auto-servernum npm run e2e
 
       # Proves the documented release path actually works: prebuild icon/axe copy,
       # strict build, store assets, and the deterministic zip with its 2MB budget
