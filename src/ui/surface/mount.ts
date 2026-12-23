@@ -10,6 +10,8 @@ import { budgetActions } from './budget-actions';
 import { coldActions } from './cold-actions';
 import { evidenceActions } from './evidence-actions';
 import { historyActions } from './history-actions';
+import { journeyActions } from './journey-actions';
+import { labActions } from './lab-actions';
 import { createPainter } from './painter';
 import { createReading, type LoadOutcome } from './reading';
 import { settingsActions } from './settings-actions';
@@ -41,6 +43,7 @@ export function mountSurface(opts: SurfaceOptions): void {
     getOrigin: () => state.origin, getUrl: pageUrl, onChange: render,
   });
   const reading = createReading(opts, state, render);
+  let actions: ActionMap = {};
 
   const load = async (): Promise<void> => {
     const outcome = await reading.load();
@@ -51,6 +54,8 @@ export function mountSurface(opts: SurfaceOptions): void {
     }
     // Field data must never delay or block what was measured here.
     void field.lookup();
+    // Work the service worker is still doing for this tab takes the screen back.
+    void actions['resume']?.(opts.root);
   };
 
   const surface: Surface = {
@@ -70,11 +75,12 @@ export function mountSurface(opts: SurfaceOptions): void {
       reading.startLive();
     },
   };
-  listen(surface, {
+  actions = {
     ...accessActions(surface), ...budgetActions(surface), ...coldActions(surface),
     ...evidenceActions(surface), ...historyActions(surface), ...settingsActions(surface),
-    ...navigationActions(surface),
-  });
+    ...labActions(surface), ...journeyActions(surface), ...navigationActions(surface),
+  };
+  listen(surface, actions);
   opts.onNavigated?.(() => { if (!state.overlay) void load(); });
   void load();
 }
@@ -160,6 +166,7 @@ function initialState(): SurfaceState {
     accessibility: null, a11yResult: null, access: { site: false, all: false },
     budgets: { everywhere: {}, sites: {} }, coverage: null, frames: null, diagnosticsNote: null,
     overlay: null, tab: 'overview', filter: NO_FILTER, showAll: false, refreshing: false,
-    lastThrottle: 'none', lastLabel: '', compareFrom: null,
+    lastThrottle: 'none', lastLabel: '', compareFrom: null, fixes: [], promptFinding: null,
+    lastPhone: false,
   };
 }

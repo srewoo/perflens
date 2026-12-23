@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import {
   checksView, compareView, historyView, a11yResults, resourcesView, settingsView, fieldConsent,
+  coldRunSetup, driftNotice, experimentResult, fixStrip, journeyMarkdown, journeyView,
+  readColdChoice, repeatResult,
 } from './overlays';
 import { buildRun } from '../scoring/build-run';
 import { snapshot } from '../test/fixtures';
@@ -245,5 +248,65 @@ describe('resourcesView', () => {
 
   it('says header analysis is active in the panel', () => {
     expect(resourcesView(run(), true)).toContain('analysis is active');
+  });
+});
+
+describe('the new Cold Run choices and results', () => {
+  const root = (): HTMLElement => {
+    const el = document.createElement('div');
+    el.innerHTML = coldRunSetup({ current: 'none' });
+    return el;
+  };
+
+  it('default to one ordinary run', () => {
+    expect(readColdChoice(root())).toEqual({
+      offline: false, machine: 1, network: 'full', runs: 1, phone: false, keep: false,
+    });
+  });
+
+  it('read back the number of runs, the phone screen and trying the page', () => {
+    const el = root();
+    el.querySelector<HTMLInputElement>('[name="runs"][value="5"]')!.checked = true;
+    el.querySelector<HTMLInputElement>('[name="phone"]')!.checked = true;
+    el.querySelector<HTMLInputElement>('[name="keep"]')!.checked = true;
+    expect(readColdChoice(el)).toMatchObject({ runs: 5, phone: true, keep: true });
+  });
+
+  it('show a repeat as a median with its range, and warn when the runs disagree', () => {
+    const html = repeatResult({ runs: 5, spreads: {
+      score: { median: 70, min: 55, max: 80, count: 5 }, LCP: { median: 2.5, min: 2.1, max: 3.4, count: 5 },
+    } });
+    expect(html).toContain('5 Cold Runs');
+    expect(html).toContain('2.50s');
+    expect(html).toContain('moved by 25 points');
+  });
+
+  it('show an experiment beside the estimate, escaping what the page supplied', () => {
+    const html = experimentResult({
+      title: 'Drop <b>x</b>', blocked: ['https://a.test/x.js'], runsEach: 2,
+      estimate: { kind: 'time-ms', value: 1500 },
+      rows: [{ measure: 'LCP', before: 3, after: 1, noise: 0.1, verdict: 'better' }],
+    });
+    expect(html).toContain('up to ~1.5s faster');
+    expect(html).toContain('better');
+    expect(html).not.toContain('<b>x</b>');
+  });
+
+  it('list journey steps and say which was slowest', () => {
+    const step = { visitId: 'a', title: '', kind: 'load' as const, score: 80, inp: null, cls: 0, tbt: 10 };
+    const journey = { active: false, startedAt: 1, steps: [
+      { ...step, url: 'https://a.test/login', lcp: 1 },
+      { ...step, visitId: 'b', url: 'https://a.test/report', lcp: 4, kind: 'route' as const },
+    ] };
+    expect(journeyView(journey, true)).toContain('Slowest step: <b>/report</b>');
+    expect(journeyMarkdown(journey)).toContain('| /report (route) | 4.00s |');
+    expect(journeyView(null, false)).toContain('Allow the site');
+  });
+
+  it('show drift and fix checks only when there is something to say', () => {
+    expect(driftNotice(null) + fixStrip([])).toBe('');
+    expect(driftNotice({ metric: 'LCP', now: 3.2, usual: 2.1, visits: 4 })).toContain('Slower than usual');
+    const fix = { findingId: 'a', title: 'Compress images', at: 1, scoreThen: 60 };
+    expect(fixStrip([{ fix, status: 'fixed' }])).toContain('✓ fixed');
   });
 });

@@ -1,6 +1,7 @@
 import { getFieldSettings } from '../../field/settings';
 import type { FieldScope, FormFactor } from '../../field/crux';
 import { storageUsage, urlCount } from '../../history/store';
+import { setWatch, watchEnabled } from '../../watch/settings';
 import { fieldConsent, settingsView } from '../overlays';
 import { getThemeMode, setThemeMode, toggleTheme, type ThemeMode } from '../theme';
 import type { ActionMap, Surface } from './types';
@@ -12,11 +13,11 @@ const KEY_REQUIRED_NOTE =
 /** Theme, field data, help pages and the pop-out window. */
 export function settingsActions(s: Surface): ActionMap {
   async function open(): Promise<void> {
-    const [mode, usage, count, field] = await Promise.all([
-      getThemeMode(), storageUsage(), urlCount(), getFieldSettings(),
+    const [mode, usage, count, field, watch] = await Promise.all([
+      getThemeMode(), storageUsage(), urlCount(), getFieldSettings(), watchEnabled(),
     ]);
     s.show('settings', settingsView(mode, usage.bytes, count, field, {
-      status: s.state.access, host: hostOf(s.state),
+      status: s.state.access, host: hostOf(s.state), watch,
     }));
   }
 
@@ -28,6 +29,10 @@ export function settingsActions(s: Surface): ActionMap {
     },
     'theme-mode': async (el) => {
       await setThemeMode((el.dataset.mode as ThemeMode) ?? 'system');
+      await open();
+    },
+    'watch-toggle': async () => {
+      await setWatch(!(await watchEnabled()));
       await open();
     },
     'field-enable': () => s.show('field-consent', fieldConsent(s.state.origin)),

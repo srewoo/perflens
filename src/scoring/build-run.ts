@@ -33,6 +33,7 @@ export interface BuildRunOptions {
   readonly coverage?: CoverageSummary;
   /** CPU/network throttling in force for this reading (PRD F8 throttled runs). */
   readonly throttle?: ThrottleProfile;
+  readonly phone?: boolean;
 }
 
 /** Reasons a paint metric is unavailable, surfaced verbatim in the UI (R-M4). */
@@ -126,6 +127,7 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
       build: environment.build,
       observedMs: snapshot.observedMs,
       throttle,
+      ...(opts.phone ? { phone: true } : {}),
     },
     environment,
     metrics,

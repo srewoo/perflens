@@ -5,9 +5,10 @@ import type { ThrottleProfile } from './throttle';
 export interface ColdState {
   /**
    * `loading` until the page finishes, `settling` until the reading is taken, then
-   * `done`. The service worker owns the reading until then.
+   * `done`. `interacting` comes between when the user asked to try the page while it is
+   * still slowed. The service worker owns the reading until `done`.
    */
-  readonly phase: 'loading' | 'settling' | 'done';
+  readonly phase: 'loading' | 'settling' | 'interacting' | 'done';
   /** The view on screen before the reload, which must not be mistaken for the new one. */
   readonly before?: string;
   /** The view that was measured. Unset when nothing was. */
@@ -17,6 +18,11 @@ export interface ColdState {
   /** The reading is in History. */
   readonly captured: boolean;
   readonly throttle?: ThrottleProfile;
+  readonly phone?: boolean;
+  /** The user chose to score a development build, so the capture scores it too. */
+  readonly forced?: boolean;
+  /** Stay slowed after the load, so clicks can be measured under the same conditions. */
+  readonly keep?: boolean;
   /** The name the user gave this run. */
   readonly label?: string;
 }

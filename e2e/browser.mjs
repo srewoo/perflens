@@ -11,7 +11,7 @@ const root = new URL('..', import.meta.url).pathname;
  * prompt is browser UI that automation cannot click, so this stands in for a user who
  * pressed Allow. Everything else is the shipped build, byte for byte.
  */
-export async function launch({ dist = process.env.PERFLENS_DIST ?? 'dist', granted = false } = {}) {
+export async function launch({ dist = process.env.PERFLENS_DIST ?? 'dist', granted = false, ownWindowSize = false } = {}) {
   const work = mkdtempSync(join(tmpdir(), 'perflens-e2e-'));
   const extension = join(work, 'extension');
   cpSync(join(root, dist), extension, { recursive: true });
@@ -22,7 +22,8 @@ export async function launch({ dist = process.env.PERFLENS_DIST ?? 'dist', grant
   }
   const context = await chromium.launchPersistentContext(join(work, 'profile'), {
     channel: process.env.PERFLENS_CHANNEL ?? 'chromium',
-    viewport: { width: 1100, height: 800 },
+    // Playwright sizes pages by overriding the screen, which would fight an override of ours.
+    viewport: ownWindowSize ? null : { width: 1100, height: 800 },
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
   const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
@@ -62,7 +63,8 @@ export function watch(page) {
 }
 
 async function untilRegistered(worker) {
-  for (let tries = 0; tries < 50; tries += 1) {
+  // Several browsers start at once when the test files run together, so allow ten seconds.
+  for (let tries = 0; tries < 200; tries += 1) {
     if (await worker.evaluate(async () => (await chrome.scripting.getRegisteredContentScripts()).length) === 2) return;
     await new Promise((done) => setTimeout(done, 50));
   }

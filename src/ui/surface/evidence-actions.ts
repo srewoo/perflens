@@ -1,6 +1,7 @@
 import { runA11yScan } from '../../a11y/run';
 import { scoreAccessibility } from '../../a11y/score';
 import { buildFixPrompt, buildRunPrompt } from '../../ai/prompt';
+import { clearFixes, getFixes, trackFix } from '../../fixcheck/store';
 import { scanFrames } from '../../frames/scan';
 import { throttleFailureMessage } from '../../history/reject-reason';
 import { sendToRuntime } from '../../shared/messages';
@@ -44,12 +45,30 @@ export function evidenceActions(s: Surface): ActionMap {
     }),
     'ai-fix': (el) => {
       const finding = s.state.run?.findings[Number(el.dataset.finding)];
+      s.state.promptFinding = finding ? Number(el.dataset.finding) : null;
       if (s.state.run && finding) s.show('ai', aiPromptPreview(buildFixPrompt(s.state.run, finding)));
     },
-    'ai-run': withRun((run) => s.show('ai', aiPromptPreview(buildRunPrompt(run)))),
-    'ai-copy': () => s.exports.copyPrompt(),
-    'ai-save': () => s.exports.savePrompt(),
+    'ai-run': withRun((run) => {
+      s.state.promptFinding = null;
+      s.show('ai', aiPromptPreview(buildRunPrompt(run)));
+    }),
+    'ai-copy': async () => { await s.exports.copyPrompt(); await remember(s); },
+    'ai-save': async () => { s.exports.savePrompt(); await remember(s); },
+    'fix-clear': async () => {
+      await clearFixes(s.pageUrl());
+      s.state.fixes = [];
+      s.render();
+    },
   };
+}
+
+/** A prompt that left PerfLens is a fix in progress, so later readings check on it. */
+async function remember(s: Surface): Promise<void> {
+  const { run, promptFinding } = s.state;
+  const finding = promptFinding === null ? undefined : run?.findings[promptFinding];
+  if (!run || !finding) return;
+  await trackFix(finding, run);
+  s.state.fixes = await getFixes(run.url);
 }
 
 function diagnosticActions(s: Surface): ActionMap {

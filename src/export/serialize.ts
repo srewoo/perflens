@@ -1,6 +1,6 @@
 import type { CategoryScore, PerfRun } from '../shared/types';
 import { gain } from '../ui/format';
-import { describeThrottle } from '../shared/throttle';
+import { describeConditions, unchanged } from '../shared/conditions';
 
 /**
  * Pure export serialisers (PRD F10). JSON is schema-versioned so downstream
@@ -30,7 +30,7 @@ export function toCSV(runs: readonly PerfRun[]): string {
       metric(r, 'LCP'), metric(r, 'INP'), metric(r, 'CLS'),
       metric(r, 'TBT'), metric(r, 'FCP'), metric(r, 'TTFB'),
       cat(r, 'accessibility'), cat(r, 'best-practices'), cat(r, 'seo'),
-      describeThrottle(r.context.throttle), r.context.cache, r.context.network, r.label ?? '',
+      describeConditions(r.context), r.context.cache, r.context.network, r.label ?? '',
     ]
       .map(csvCell)
       .join(','),
@@ -74,7 +74,7 @@ ${scoreLine}
 - **URL:** ${run.url}
 - **When:** ${new Date(run.timestamp).toISOString()}
 - **Conditions:** ${context}
-- **Slowed down:** ${run.context.throttle === 'none' ? 'no' : describeThrottle(run.context.throttle)}${run.label ? `\n- **Run name:** ${run.label}` : ''}
+- **Slowed down:** ${unchanged(run.context) ? 'no' : describeConditions(run.context)}${run.label ? `\n- **Run name:** ${run.label}` : ''}
 
 > _Real-session measurement, not a lab audit. Conditions above affect the numbers._
 

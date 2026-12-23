@@ -1,6 +1,7 @@
 import { accessStatus } from '../../access/grants';
 import { ensureCollector } from '../../access/collector';
 import { getBudgets } from '../../budgets/store';
+import { getFixes } from '../../fixcheck/store';
 import { canCompare } from '../../history/policy';
 import { rejectReason } from '../../history/reject-reason';
 import { getRuns, saveRun } from '../../history/store';
@@ -94,8 +95,9 @@ export function createReading(
       stopLive();
       return 'no-reading';
     }
-    [state.cold, state.access, state.budgets] = await Promise.all([
+    [state.cold, state.access, state.budgets, state.fixes] = await Promise.all([
       readColdState(tab.tabId), accessStatus(tab.url || snapshot.url), getBudgets(),
+      getFixes(snapshot.url),
     ]);
     await apply(snapshot);
     startLive();
@@ -120,6 +122,7 @@ async function applyPass(
     runType: cold ? 'cold' : 'warm',
     // The conditions the reload ran under, not what the dialog remembers.
     throttle: cold?.throttle ?? 'none',
+    ...(cold?.phone ? { phone: true } : {}),
     forced: state.forced,
     ...(cold?.label ? { label: cold.label } : {}),
     ...(state.coverage ? { coverage: state.coverage } : {}),

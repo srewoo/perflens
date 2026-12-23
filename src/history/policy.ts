@@ -1,4 +1,5 @@
-import { cpuSlowed, describeThrottle } from '../shared/throttle';
+import { describeConditions, sameConditions } from '../shared/conditions';
+import { cpuSlowed } from '../shared/throttle';
 import type { MetricId, PerfRun } from '../shared/types';
 
 /**
@@ -67,10 +68,10 @@ export function canCompare(a: PerfRun, b: PerfRun): { ok: boolean; reason?: stri
   }
   // Throttled and un-throttled readings measure different machines by design —
   // that is the entire point of throttling — so they are never comparable.
-  if (a.context.throttle !== b.context.throttle) {
+  if (!sameConditions(a.context, b.context)) {
     return {
       ok: false,
-      reason: `different conditions (${describeThrottle(a.context.throttle)} vs ${describeThrottle(b.context.throttle)})`,
+      reason: `different conditions (${describeConditions(a.context)} vs ${describeConditions(b.context)})`,
     };
   }
   if (a.runType !== b.runType) {

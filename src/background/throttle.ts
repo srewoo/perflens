@@ -1,4 +1,6 @@
+import { needsDebugger, type RunConditions } from '../shared/conditions';
 import { conditionsOf, type ThrottleProfile } from '../shared/throttle';
+import { emulatePhone } from './phone';
 
 /**
  * CPU and network throttling over the Chrome DevTools Protocol.
@@ -18,51 +20,68 @@ export interface AttachResult {
 }
 
 /**
- * Attach the debugger and apply a profile.
+ * Attach the debugger and apply the conditions.
  *
  * Returns a typed failure rather than throwing: each case needs different words
  * in the UI, and "DevTools is open on this tab" is a normal thing for a developer
  * to be doing, not an error.
  */
-export async function applyThrottling(
-  tabId: number,
-  profile: ThrottleProfile,
-): Promise<AttachResult> {
-  if (profile === 'none') return { ok: true };
-  const { machine, network } = conditionsOf(profile);
+export async function applyConditions(tabId: number, c: RunConditions): Promise<AttachResult> {
+  if (!needsDebugger(c)) return { ok: true };
   if (!chrome.debugger) return { ok: false, reason: 'no-permission' };
-
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
   } catch (error) {
     return { ok: false, reason: classifyAttachError(error) };
   }
-
   try {
-    if (machine.rate > 1) {
-      await chrome.debugger.sendCommand({ tabId }, 'Emulation.setCPUThrottlingRate', { rate: machine.rate });
-    }
-    if (network.conditions) {
-      // Without Network.enable the next command reports success and does nothing.
-      await chrome.debugger.sendCommand({ tabId }, 'Network.enable');
-      await chrome.debugger.sendCommand({ tabId }, 'Network.emulateNetworkConditions', {
-        offline: false,
-        latency: network.conditions.latencyMs,
-        downloadThroughput: network.conditions.downloadBps,
-        uploadThroughput: network.conditions.uploadBps,
-      });
-    }
+    await setConditions(tabId, c);
     return { ok: true };
   } catch {
-    // Half-applied throttling would silently produce a reading under unknown
-    // conditions, which is worse than no reading. Undo and report failure.
+    // Half-applied conditions would give a reading nobody can describe, which is worse
+    // than no reading. Undo and report failure.
     await detach(tabId);
     return { ok: false, reason: 'unavailable' };
   }
 }
 
+export function applyThrottling(tabId: number, profile: ThrottleProfile): Promise<AttachResult> {
+  return applyConditions(tabId, { throttle: profile });
+}
+
+async function setConditions(tabId: number, c: RunConditions): Promise<void> {
+  const send = (method: string, params: object = {}): Promise<unknown> =>
+    chrome.debugger.sendCommand({ tabId }, method, params);
+  const { machine, network } = conditionsOf(c.throttle);
+  if (machine.rate > 1) await send('Emulation.setCPUThrottlingRate', { rate: machine.rate });
+  // Without Network.enable the commands below report success and do nothing.
+  if (network.conditions || c.block) await send('Network.enable');
+  if (network.conditions) {
+    await send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: network.conditions.latencyMs,
+      downloadThroughput: network.conditions.downloadBps,
+      uploadThroughput: network.conditions.uploadBps,
+    });
+  }
+  if (c.block) await setBlocked(tabId, c.block);
+  if (c.phone) await emulatePhone(send);
+}
+
+/** Refuse these addresses from now on. An empty list lets everything through again. */
+export async function setBlocked(tabId: number, urls: readonly string[]): Promise<void> {
+  try {
+    await chrome.debugger.sendCommand({ tabId }, 'Network.setBlockedURLs', { urls: [...urls] });
+  } catch {
+    // Newer Chrome takes patterns with a verdict each, and drops the plain list.
+    await chrome.debugger.sendCommand({ tabId }, 'Network.setBlockedURLs', {
+      urlPatterns: urls.map((urlPattern) => ({ urlPattern, block: true })),
+    });
+  }
+}
+
 /**
- * Remove throttling and detach.
+ * Remove throttling and detach, which also ends blocking and phone emulation.
  *
  * Always safe to call, and deliberately quiet: this runs on cleanup paths where
  * the tab may already have gone. Leaving a tab throttled because a detach threw

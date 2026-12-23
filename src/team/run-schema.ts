@@ -91,7 +91,7 @@ const context = z.object({
   cache: z.enum(['cold', 'warm', 'mixed', 'unknown']),
   network: z.enum(['slow-2g', '2g', '3g', '4g', 'wifi', 'ethernet', 'unknown']),
   deviceCores: maybe, deviceMemoryGb: maybe, build, observedMs: count,
-  throttle: z.enum(THROTTLE_PROFILES),
+  throttle: z.enum(THROTTLE_PROFILES), phone: z.boolean().exactOptional(),
 });
 
 export const runSchema = z.object({

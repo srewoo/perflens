@@ -77,12 +77,13 @@ export function settingsView(
   usageBytes: number,
   urlCount: number,
   field: FieldSettings = NO_FIELD_ACCESS,
-  access?: { readonly status: AccessStatus; readonly host: string },
+  access?: { readonly status: AccessStatus; readonly host: string; readonly watch?: boolean },
 ): string {
   const option = (m: ThemeMode, label: string) =>
     `<button class="seg${m === mode ? ' on' : ''}" data-action="theme-mode" data-mode="${m}">${label}</button>`;
   return shell('Settings', `
     ${access ? accessSettings(access.status, access.host) : ''}
+    ${access ? watchSettings(access.watch === true) : ''}
     <div class="set-group">
       <div class="set-k">Theme</div>
       <div class="segs">${option('system', 'System')}${option('light', 'Light')}${option('dark', 'Dark')}</div>
@@ -129,6 +130,17 @@ export function settingsView(
       </div>
     </div>
   `);
+}
+
+function watchSettings(on: boolean): string {
+  return `<div class="set-group">
+    <div class="set-k">Tell me when a page gets slower</div>
+    <div class="set-d">${on ? '<b class="g-good">On.</b>' : '<b>Off.</b>'} On sites you have allowed, PerfLens
+      saves a reading of each visit and marks its icon with <b>!</b> when a page is clearly slower
+      than it usually is for you. Readings stay in this browser.</div>
+    <div class="ov-actions" style="justify-content:flex-start">
+      <button class="btn ghost" data-action="watch-toggle" aria-pressed="${on}">${on ? 'Stop watching' : 'Watch allowed sites'}</button>
+    </div></div>`;
 }
 
 /** Confirmation for the destructive bulk delete. */

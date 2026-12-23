@@ -1,5 +1,5 @@
 import type { PerfRun, RunTag } from '../../shared/types';
-import { describeThrottle } from '../../shared/throttle';
+import { describeConditions, unchanged } from '../../shared/conditions';
 import { esc } from '../format';
 
 /**
@@ -91,7 +91,7 @@ export function contextChip(run: PerfRun): string {
       ? `~${Math.round(seconds / 5) * 5}s`
       : `~${Math.round(seconds / 30) * 0.5}min`;
   return `<div class="ctx" aria-label="Run context">
-    ${c.throttle === 'none' ? '' : chip('Slowed to', describeThrottle(c.throttle))}
+    ${unchanged(c) ? '' : chip('Measured as', describeConditions(c))}
     ${chip('Cache', c.cache, c.cache === 'unknown')}
     ${chip('Network', c.network, c.network === 'unknown')}
     ${chip('Device', dev, !c.deviceCores)}

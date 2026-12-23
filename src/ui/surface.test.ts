@@ -187,7 +187,7 @@ describe('cold runs', () => {
     mock.cold = { phase: 'done', captured: false, visit: 'visit-1', throttle: '3g-6x' };
     mount();
     await settle();
-    expect(root.textContent).toContain('Slowed to');
+    expect(root.textContent).toContain('Measured as');
     mock.snapshot = { ...mock.snapshot, inp: 999 };
     root.querySelector<HTMLElement>('[data-action="refresh"]')?.click();
     await settle();

@@ -88,6 +88,14 @@ describe('canCompare refuses unlike conditions', () => {
   });
 });
 
+describe('phone screen', () => {
+  it('is never compared with a desktop screen', () => {
+    const at = (phone: boolean): PerfRun => buildRun(snap, { id: 'p', timestamp: 1, runType: 'cold', phone });
+    expect(canCompare(at(true), at(true)).ok).toBe(true);
+    expect(canCompare(at(true), at(false)).reason).toContain('phone screen');
+  });
+});
+
 describe('capRuns', () => {
   it('keeps only the most recent runs', () => {
     const list = Array.from({ length: 25 }, () => mk({}));

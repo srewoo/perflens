@@ -291,6 +291,31 @@ describe('Background Service Worker', () => {
     expect(sessionStore['perflens:cold:43']).toMatchObject({ phase: 'done', captured: true });
   });
 
+  it('stays slowed for the user to try the page, then adds what they did and lets go', async () => {
+    vi.useFakeTimers();
+    attachedTabs.add(42);
+    const reply = vi.mocked(chrome.tabs.sendMessage);
+    reply.mockResolvedValue({ type: 'PERFLENS_SNAPSHOT', snapshot: snapshot({ inp: null, interacted: false }) });
+    sessionStore['perflens:cold:42'] = { phase: 'loading', captured: false, throttle: '3g-6x', keep: true };
+    updatedListener!(42, { status: 'complete' });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sessionStore['perflens:cold:42']).toMatchObject({ phase: 'interacting', captured: true });
+    expect(chrome.debugger.detach).not.toHaveBeenCalled();
+
+    reply.mockResolvedValue({ type: 'PERFLENS_SNAPSHOT', snapshot: snapshot({ inp: 420 }) });
+    await new Promise<Response>((resolve) => {
+      messageListener!({ type: 'PERFLENS_COLD_DONE', tabId: 42 }, PAGE, resolve);
+      void vi.advanceTimersByTimeAsync(10);
+    });
+    vi.useRealTimers();
+    const [saved] = Object.entries(localStore).filter(([k]) => k.startsWith('perflens:runs:'))
+      .flatMap(([, v]) => v as { metrics: { INP: { value: number } }; context: { throttle: string } }[]);
+    expect(saved?.metrics.INP.value).toBe(420);
+    expect(saved?.context.throttle).toBe('3g-6x');
+    expect(sessionStore['perflens:cold:42']).toMatchObject({ phase: 'done' });
+    expect(chrome.debugger.detach).toHaveBeenCalled();
+  });
+
   it('ignores a detach when nothing was slowed, and its own when the run is over', async () => {
     const plain = { phase: 'loading', captured: false, throttle: 'none' };
     const over = { phase: 'done', captured: true, visit: 'visit-1', throttle: '3g-6x' };

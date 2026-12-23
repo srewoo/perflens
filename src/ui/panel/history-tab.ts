@@ -1,5 +1,5 @@
 import { canCompare, describeRunType, regressed } from '../../history/policy';
-import { describeThrottle } from '../../shared/throttle';
+import { describeConditions, unchanged } from '../../shared/conditions';
 import type { PerfRun } from '../../shared/types';
 import { esc } from '../format';
 
@@ -17,7 +17,7 @@ export function historyTab(runs: readonly PerfRun[]): string {
       const delta = prev && cmp.ok && prev.score !== null && r.score !== null ? r.score - prev.score : null;
       return `<div class="hist-row">
         <span class="hm">${new Date(r.timestamp).toLocaleString()}</span>
-        <span class="tag">${describeRunType(r.runType)}</span>${r.context.throttle === 'none' ? '' : `<span class="tag">${esc(describeThrottle(r.context.throttle))}</span>`}${r.label ? `<span class="tag">${esc(r.label)}</span>` : ''}${r.provisional ? '<span class="tag">provisional</span>' : ''}
+        <span class="tag">${describeRunType(r.runType)}</span>${unchanged(r.context) ? '' : `<span class="tag">${esc(describeConditions(r.context))}</span>`}${r.label ? `<span class="tag">${esc(r.label)}</span>` : ''}${r.provisional ? '<span class="tag">provisional</span>' : ''}
         <span class="hval" style="color:${r.grade === 'good' ? 'var(--good)' : r.grade === 'average' ? 'var(--warn)' : 'var(--poor)'}">${r.score}</span>
         ${delta !== null ? `<span class="hd ${delta >= 0 ? 'g-good' : 'g-poor'}">${delta >= 0 ? '▲' : '▼'}${Math.abs(delta)}</span>` : '<span class="hd mut">—</span>'}
         ${reg ? '<span class="tag g-poor">regression</span>' : ''}

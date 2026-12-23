@@ -4,6 +4,8 @@ import type { CoverageSummary } from '../coverage/compute';
 import type { OfflineOutcome } from '../background/offline-check';
 import type { AttachFailure } from '../background/throttle';
 import type { ColdState } from './cold';
+import type { Journey } from './journey';
+import type { LabJob, LabRequest } from './lab';
 import type { ThrottleProfile } from './throttle';
 
 export type * from './snapshot';
@@ -58,7 +60,17 @@ export type Request =
       readonly throttle?: ThrottleProfile;
       /** The user's name for this run, so runs can be grouped by it later. */
       readonly label?: string;
+      readonly phone?: boolean;
+      readonly forced?: boolean;
+      /** Stay slowed after the load until `PERFLENS_COLD_DONE`. */
+      readonly keep?: boolean;
     }
+  /** The user has finished trying the slowed page. */
+  | { readonly type: 'PERFLENS_COLD_DONE'; readonly tabId: number }
+  /** Several reloads as one job: a repeat, or a with-and-without experiment. */
+  | { readonly type: 'PERFLENS_LAB_START'; readonly tabId: number; readonly job: LabRequest }
+  | { readonly type: 'PERFLENS_LAB_STATE'; readonly tabId: number }
+  | { readonly type: 'PERFLENS_JOURNEY'; readonly tabId: number; readonly op: 'start' | 'stop' | 'state' }
   /** Reload the tab recording which JS and CSS runs. */
   | { readonly type: 'PERFLENS_COVERAGE'; readonly tabId: number }
   /** Reload the tab with no network, report what happened, then restore it. */
@@ -85,6 +97,9 @@ export type Response =
       /** Carries the conditions, so a surface's own reading records the same ones. */
       readonly cold: ColdState | null;
     }
+  | { readonly type: 'PERFLENS_LAB_STARTED'; readonly ok: boolean; readonly reason?: AttachFailure }
+  | { readonly type: 'PERFLENS_LAB'; readonly job: LabJob | null }
+  | { readonly type: 'PERFLENS_JOURNEY_STATE'; readonly journey: Journey | null }
   | ({ readonly type: 'PERFLENS_OFFLINE_RESULT' } & OfflineOutcome)
   | {
       readonly type: 'PERFLENS_COVERAGE_RESULT';

@@ -1,4 +1,4 @@
-import { describeThrottle } from '../shared/throttle';
+import { describeConditions, unchanged } from '../shared/conditions';
 import type { MetricId, PerfRun } from '../shared/types';
 
 /** Turns a run's attribution into the plain facts someone needs to act on it. */
@@ -81,7 +81,7 @@ export function conditionLines(run: PerfRun): string[] {
   return [
     `Page: ${run.url}`,
     `Taken in: a real browser session${run.label ? `, run named "${run.label}"` : ''}`,
-    `Cache: ${c.cache}. Network: ${c.network}. Slowed down: ${c.throttle === 'none' ? 'no' : describeThrottle(c.throttle)}. Device: ${c.deviceCores ?? '?'} cores.`,
+    `Cache: ${c.cache}. Network: ${c.network}. Slowed down: ${unchanged(c) ? 'no' : describeConditions(c)}. Device: ${c.deviceCores ?? '?'} cores.`,
     `Score: ${run.score ?? 'not scored'}/100${run.provisional ? ' (provisional, no interaction yet)' : ''}`,
   ];
 }

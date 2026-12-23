@@ -14,4 +14,7 @@ export {
 } from './overlays/detail-overlays';
 export { historyView, summaryBlock, compareView } from './overlays/history-overlays';
 export { cruxKeySteps, fieldConsent, settingsView } from './overlays/field-overlays';
+export { experimentResult, interactView, labFailed, labProgress, repeatResult } from './overlays/lab';
+export { journeyMarkdown, journeyView } from './overlays/journey';
+export { driftNotice, fixStrip } from './overlays/notices';
 export { shortUrl } from './format';

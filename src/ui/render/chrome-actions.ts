@@ -17,6 +17,7 @@ export function actions(run: PerfRun, showExport: boolean): string {
     <button class="btn ghost" data-action="a11y" ${a11y || loading || !run.loaded ? 'disabled' : ''} title="${a11yTitle}">${a11y ? 'Scanned' : 'A11y scan'}</button>
     ${run.resources && run.resources.rollups.length > 0 ? `<button class="btn ghost" data-action="resources" title="Resource breakdown">Resources</button>` : ''}
     <button class="btn ghost" data-action="diagnostics" title="Errors, memory, unused code, iframes and third parties">Diagnostics</button>
+    <button class="btn ghost" data-action="journey" title="Record a flow through the site, with numbers for each step">Journey</button>
     ${showExport ? `<button class="btn ghost" data-action="export" title="Export evidence">Export</button>` : ''}
   </div>`;
 }

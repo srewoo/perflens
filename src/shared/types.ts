@@ -103,6 +103,8 @@ export interface RunContext {
    * hardware — hence the comparability gate on this field.
    */
   readonly throttle: ThrottleProfile;
+  /** Taken with a phone's screen, touch input and user agent. */
+  readonly phone?: boolean;
 }
 
 export interface EnvironmentInfo {

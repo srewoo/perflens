@@ -3,7 +3,7 @@ import { canCompare, describeRunType, regressed, MAX_RUNS_PER_URL } from '../../
 import type { LabelSummary } from '../../history/by-label';
 import { aggregate, cohortFor } from '../../history/aggregate';
 import { DISPLAY_ORDER } from '../../shared/thresholds';
-import { describeThrottle } from '../../shared/throttle';
+import { describeConditions, unchanged } from '../../shared/conditions';
 import { esc, bytes } from '../format';
 import { importControl, labelTrend } from './share';
 import { shell } from './shell';
@@ -150,7 +150,7 @@ function historyRow(r: PerfRun, prev: PerfRun | undefined, staged: PerfRun | und
     <span class="hm">${new Date(r.timestamp).toLocaleString()}</span>
     ${r.importedFrom ? `<span class="tag">${esc(r.importedFrom)}</span>` : ''}
     <span class="tag">${describeRunType(r.runType)}</span>${
-      r.context.throttle === 'none' ? '' : `<span class="tag">${esc(describeThrottle(r.context.throttle))}</span>`}${
+      unchanged(r.context) ? '' : `<span class="tag">${esc(describeConditions(r.context))}</span>`}${
       r.label ? `<span class="tag">${esc(r.label)}</span>` : ''}${r.provisional ? '<span class="tag">provisional</span>' : ''}
     <span class="hval" style="color:${r.grade === 'good' ? 'var(--good)' : r.grade === 'average' ? 'var(--warn)' : 'var(--poor)'}">${r.score}</span>
     ${delta !== null ? `<span class="hd ${delta >= 0 ? 'g-good' : 'g-poor'}">${delta >= 0 ? '▲' : '▼'}${Math.abs(delta)}</span>` : '<span class="hd" style="color:var(--tx-lo)">—</span>'}

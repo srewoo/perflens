@@ -1,6 +1,11 @@
 import { watchGrants } from '../access/registration';
 import type { Request, Response } from '../shared/messages';
-import { abandon, forgetTab, getColdState, onTabStatus, startColdRun } from './cold-run';
+import {
+  abandon, finishInteraction, forgetTab, getColdState, onTabStatus, startColdRun,
+} from './cold-run';
+import { forgetJourney, getJourney, startJourney, stopJourney } from './journey';
+import { forgetJob, getJob, startLab } from './lab';
+import { watchVisit } from './watch';
 import { measureCoverage } from './coverage-run';
 import { checkOffline } from './offline-check';
 import { clearSiteData } from './site-data';
@@ -17,7 +22,10 @@ watchGrants();
 // which includes the user's own CrUX key.
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
-chrome.tabs.onUpdated.addListener((tabId, info) => void onTabStatus(tabId, info.status));
+chrome.tabs.onUpdated.addListener((tabId, info, tab?: chrome.tabs.Tab) => {
+  void onTabStatus(tabId, info.status);
+  if (info.status === 'complete') void watchVisit(tabId, tab?.url);
+});
 
 // Fires for PerfLens's own detach too, by which time the run is already closed.
 chrome.debugger?.onDetach.addListener((source) => {
@@ -27,6 +35,8 @@ chrome.debugger?.onDetach.addListener((source) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   void clearThrottling(tabId);
   void forgetTab(tabId);
+  void forgetJob(tabId);
+  void forgetJourney(tabId);
 });
 
 chrome.runtime.onMessage.addListener(
@@ -50,8 +60,19 @@ function handle(msg: Request): Promise<Response> | null {
     case 'PERFLENS_CLEAR':
       return clearSiteData(msg.origin).then((result) => ({ type: 'PERFLENS_CLEARED', result }));
     case 'PERFLENS_COLD_RUN':
-      return startColdRun(msg.tabId, msg.throttle ?? 'none', msg.label)
-        .then((result) => ({ type: 'PERFLENS_COLD_STARTED', ...result }));
+      return startColdRun(msg.tabId, {
+        throttle: msg.throttle ?? 'none', ...(msg.label ? { label: msg.label } : {}),
+        ...(msg.phone ? { phone: true } : {}), ...(msg.keep ? { keep: true } : {}),
+        ...(msg.forced ? { forced: true } : {}),
+      }).then((result) => ({ type: 'PERFLENS_COLD_STARTED', ...result }));
+    case 'PERFLENS_COLD_DONE':
+      return finishInteraction(msg.tabId).then(() => ({ type: 'PERFLENS_OK' }));
+    case 'PERFLENS_LAB_START':
+      return startLab(msg.tabId, msg.job).then((r) => ({ type: 'PERFLENS_LAB_STARTED', ...r }));
+    case 'PERFLENS_LAB_STATE':
+      return getJob(msg.tabId).then((job) => ({ type: 'PERFLENS_LAB', job }));
+    case 'PERFLENS_JOURNEY':
+      return journey(msg.tabId, msg.op).then((j) => ({ type: 'PERFLENS_JOURNEY_STATE', journey: j }));
     case 'PERFLENS_COLD_STATE':
       return getColdState(msg.tabId).then((cold) => ({ type: 'PERFLENS_COLD_FLAG', cold }));
     case 'PERFLENS_COVERAGE':
@@ -63,4 +84,8 @@ function handle(msg: Request): Promise<Response> | null {
     default:
       return null;
   }
+}
+
+function journey(tabId: number, op: 'start' | 'stop' | 'state'): ReturnType<typeof getJourney> {
+  return op === 'start' ? startJourney(tabId) : op === 'stop' ? stopJourney(tabId) : getJourney(tabId);
 }

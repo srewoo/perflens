@@ -2,6 +2,7 @@ import type { AccessStatus } from '../../access/grants';
 import type { A11yResult } from '../../a11y/score';
 import type { StoredBudgets } from '../../budgets/store';
 import type { CoverageSummary } from '../../coverage/compute';
+import type { TrackedFix } from '../../fixcheck/check';
 import type { FrameScan } from '../../frames/scan';
 import type { HeaderFacts } from '../../scoring/categories';
 import type { CollectorSnapshot, HeaderInfo } from '../../shared/messages';
@@ -59,6 +60,11 @@ export interface SurfaceState {
   filter: WaterfallFilter;
   showAll: boolean;
   refreshing: boolean;
+  /** Findings sent to a coding agent from this page. */
+  fixes: TrackedFix[];
+  /** The finding whose prompt is on screen. */
+  promptFinding: number | null;
+  lastPhone: boolean;
   /** Remembered so the Cold Run dialog offers the last choices again. */
   lastThrottle: ThrottleProfile;
   lastLabel: string;

@@ -52,6 +52,7 @@ export function findingRow(f: Finding, index: number, topRank = f.rank): string 
         <span class="tag">effort <span class="mut" style="color:${effortColor(f.effort)}">${f.effort}</span></span>
         <span class="tag">${f.severity}</span>
         <button class="tag act" data-action="ai-fix" data-finding="${index}" title="Copy an AI fix prompt">✦ Fix prompt</button>
+        ${f.affectedResources.length > 0 ? `<button class="tag act" data-action="try-without" data-finding="${index}" title="Reload the page with and without these files and measure the difference">Try without it</button>` : ''}
       </div>
     </div>
   </div>`;
