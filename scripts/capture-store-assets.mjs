@@ -43,8 +43,9 @@ try {
 async function startServer() {
   const proc = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
     cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-    // The dev server writes a build of its own, which must not replace the real one.
-    env: { ...process.env, PERFLENS_OUT_DIR: '.vite/shots-dist' },
+    // The dev server writes a build of its own, which must not replace the real one. It
+    // goes where git and the linter already look away.
+    env: { ...process.env, PERFLENS_OUT_DIR: 'node_modules/.cache/perflens-shots' },
   });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
