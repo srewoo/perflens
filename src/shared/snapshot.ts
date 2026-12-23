@@ -1,5 +1,5 @@
 import type { LcpElement, NavTiming, NetworkKind } from './types';
-import type { LoafSummary } from '../collector/attribution';
+import type { LoafSummary, TaskCause } from '../collector/attribution';
 import type {
   InpPhases, LcpSubparts, ShiftSource,
 } from '../collector/attribution-metrics';
@@ -37,6 +37,8 @@ export interface ResourceEntry {
 export interface LongTaskEntry {
   readonly startTime: number;
   readonly duration: number;
+  /** The script that ran during it. Null when Chrome named none. */
+  readonly cause?: TaskCause | null;
 }
 
 /** Per-request response-header facts, from the DevTools network HAR (F4). */

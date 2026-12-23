@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { aggregateLoaf, MAX_SOURCES, type LoafFrame } from './attribution';
+import { aggregateLoaf, causeOf, MAX_SOURCES, type LoafFrame } from './attribution';
 
 function frame(blockingMs: number, scripts: LoafFrame['scripts'], startTime = 0): LoafFrame {
   return { startTime, blockingMs, scripts };
@@ -109,5 +109,32 @@ describe('aggregateLoaf', () => {
       ]),
     ]);
     expect(a.sources.map((s) => s.sourceUrl)).toEqual(['a.js', 'b.js']);
+  });
+});
+
+describe('causeOf', () => {
+  const frames = [{
+    startTime: 1000, blockingMs: 90,
+    scripts: [
+      { sourceUrl: 'https://a.test/app.js', durationMs: 20, invoker: 'Window.setTimeout', startTime: 1000 },
+      { sourceUrl: 'https://a.test/chart.js', durationMs: 110, invoker: 'BUTTON#go.onclick', startTime: 1025, functionName: 'drawChart' },
+    ],
+  }];
+
+  it('names the script that ran for longest inside the task', () => {
+    expect(causeOf({ startTime: 1020, duration: 120 }, frames)).toEqual({
+      sourceUrl: 'https://a.test/chart.js', functionName: 'drawChart',
+      invoker: 'BUTTON#go.onclick', durationMs: 110,
+    });
+  });
+
+  it('counts only the part of a script that falls inside the task', () => {
+    expect(causeOf({ startTime: 1100, duration: 60 }, frames)?.durationMs).toBe(35);
+  });
+
+  it('names nothing when no script ran during the task', () => {
+    expect(causeOf({ startTime: 5000, duration: 80 }, frames)).toBeNull();
+    const untimed = [{ startTime: 0, blockingMs: 1, scripts: [{ sourceUrl: 'x', durationMs: 99, invoker: '' }] }];
+    expect(causeOf({ startTime: 0, duration: 80 }, untimed)).toBeNull();
   });
 });

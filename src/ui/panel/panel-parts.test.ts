@@ -5,6 +5,7 @@ import { env, snapshot } from '../../test/fixtures';
 import { byThirdParty, diagnosticsBody, type DiagnosticsParams } from './diagnostics';
 import { historyTab } from './history-tab';
 import { metricRail } from './rail';
+import { longTasksTab } from './tables';
 import { NO_FILTER, labels, waterfallTab } from './waterfall';
 
 const res = (name: string, over: Partial<ResourceEntry> = {}): ResourceEntry => ({
@@ -93,5 +94,21 @@ describe('metricRail and historyTab', () => {
     const tab = historyTab([slowed, now]);
     expect(tab).toContain('3G, CPU 6× slower');
     expect(tab).not.toContain('regression');
+  });
+});
+
+describe('longTasksTab', () => {
+  it('names what ran during each task, and says so when Chrome named nothing', () => {
+    const html = longTasksTab(snapshot({ longTasks: [
+      { startTime: 100, duration: 150, cause: {
+        sourceUrl: 'https://acme.com/js/chart.js', functionName: 'drawChart', invoker: 'BUTTON.onclick', durationMs: 140,
+      } },
+      { startTime: 400, duration: 60, cause: null },
+    ] }));
+    expect(html).toContain('What ran');
+    expect(html).toContain('chart.js');
+    expect(html).toContain('drawChart');
+    expect(html).toContain('No script named');
+    expect(html).toContain('layout, styles, painting');
   });
 });

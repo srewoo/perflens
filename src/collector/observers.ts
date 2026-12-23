@@ -106,7 +106,7 @@ export class Collector {
       ],
       resourcesTruncated: this.resources.truncated,
       longTasks: this.mainThread.longTasks().map((t) => ({
-        startTime: Math.round(t.startTime), duration: Math.round(t.duration),
+        startTime: Math.round(t.startTime), duration: Math.round(t.duration), cause: t.cause,
       })),
       loaf: this.mainThread.loaf(),
       env: this.env,

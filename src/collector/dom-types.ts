@@ -48,6 +48,8 @@ export interface LongAnimationFrameTiming extends PerformanceEntry {
   readonly blockingDuration?: number;
   readonly scripts?: readonly {
     readonly sourceURL?: string;
+    readonly sourceFunctionName?: string;
+    readonly startTime?: number;
     readonly duration?: number;
     readonly invoker?: string;
   }[];

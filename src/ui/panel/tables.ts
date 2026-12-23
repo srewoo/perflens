@@ -1,4 +1,6 @@
-import type { CollectorSnapshot, HeaderInfo, ResourceEntry } from '../../shared/messages';
+import type {
+  CollectorSnapshot, HeaderInfo, LongTaskEntry, ResourceEntry,
+} from '../../shared/messages';
 import { categorize } from '../../scoring/resources';
 import { NEEDS_HEADERS } from '../../scoring/categories';
 import { bytes, esc, ms, shortUrl } from '../format';
@@ -51,14 +53,28 @@ export function longTasksTab(snap: CollectorSnapshot): string {
   const tbt = snap.longTasks.reduce((s, t) => s + Math.max(0, t.duration - 50), 0);
   const rows = sorted
     .map(
-      (t) => `<tr><td class="num">${ms(t.startTime)}</td><td class="num">${ms(t.duration)}</td><td class="num g-poor">+${ms(Math.max(0, t.duration - 50))}</td></tr>`,
+      (t) => `<tr><td>${taskName(t.cause)}</td><td class="num">${ms(t.startTime)}</td><td class="num">${ms(t.duration)}</td><td class="num g-poor">+${ms(Math.max(0, t.duration - 50))}</td></tr>`,
     )
     .join('');
+  const unnamed = snap.longTasks.some((t) => !t.cause);
   return `<div class="restable-wrap">
     <p class="ov-note">${snap.longTasks.length} long task(s) so far, blocking for <b>${ms(tbt)}</b> in all (the time over 50ms in each). The TBT metric is lower when some came later: it stops 2 seconds after load.</p>
     <table class="restable">
-      <thead><tr><th class="num">Start</th><th class="num">Duration</th><th class="num">Blocking</th></tr></thead>
+      <thead><tr><th>What ran</th><th class="num">Start</th><th class="num">Duration</th><th class="num">Blocking</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
+    ${unnamed ? `<p class="ov-note">${snap.loaf === null
+      ? 'This browser does not report which script ran during a long task.'
+      : 'A task with no script named spent its time on layout, styles, painting or work inside the browser, or began before PerfLens joined the page.'}</p>` : ''}
   </div>`;
+}
+
+/** The script that ran for longest in the task: its file, then the function or trigger. */
+function taskName(cause: LongTaskEntry['cause']): string {
+  if (!cause) return '<span class="mut">No script named</span>';
+  const file = cause.sourceUrl ? shortUrl(cause.sourceUrl) : 'inline or injected script';
+  // For a file run from top to bottom, Chrome gives the file's own address as the trigger.
+  const via = cause.functionName || (cause.invoker === cause.sourceUrl ? 'script start-up' : cause.invoker);
+  return `<span title="${esc(cause.sourceUrl)}">${esc(file)}</span>${
+    via ? ` <span class="mut" title="${esc(cause.invoker)}">${esc(via.slice(0, 60))}</span>` : ''}`;
 }

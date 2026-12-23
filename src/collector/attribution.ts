@@ -19,6 +19,10 @@ export interface LoafScript {
   readonly durationMs: number;
   /** What triggered it, e.g. `BUTTON#save.onclick` or `Window.setTimeout`. */
   readonly invoker: string;
+  /** When it began, on the page's timeline. Absent on older stored data. */
+  readonly startTime?: number;
+  /** The function it entered through, when the browser knows it. */
+  readonly functionName?: string;
 }
 
 /** One long animation frame, trimmed to what attribution needs. */
@@ -27,6 +31,39 @@ export interface LoafFrame {
   /** The part of the frame over 50ms, i.e. what actually blocked. */
   readonly blockingMs: number;
   readonly scripts: readonly LoafScript[];
+}
+
+/** The script that was running during a long task. */
+export interface TaskCause {
+  readonly sourceUrl: string;
+  readonly functionName: string;
+  readonly invoker: string;
+  /** How long that script ran inside the task. */
+  readonly durationMs: number;
+}
+
+/**
+ * Name a long task. The Long Tasks API reports only when a task ran, never what it was,
+ * so the name comes from the script that ran for longest inside the task's time span.
+ * Null when no script did: the time went to layout, style, painting or the browser itself.
+ */
+export function causeOf(
+  task: { readonly startTime: number; readonly duration: number }, frames: readonly LoafFrame[],
+): TaskCause | null {
+  const end = task.startTime + task.duration;
+  let best: TaskCause | null = null;
+  for (const frame of frames) {
+    for (const script of frame.scripts) {
+      if (script.startTime === undefined) continue;
+      const ran = Math.min(end, script.startTime + script.durationMs) - Math.max(task.startTime, script.startTime);
+      if (ran <= 0 || (best && ran <= best.durationMs)) continue;
+      best = {
+        sourceUrl: script.sourceUrl, functionName: script.functionName ?? '',
+        invoker: script.invoker, durationMs: Math.round(ran),
+      };
+    }
+  }
+  return best;
 }
 
 /** Per-source rollup. */

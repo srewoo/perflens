@@ -1,4 +1,6 @@
-import { aggregateLoaf, type LoafFrame, type LoafSummary } from './attribution';
+import {
+  aggregateLoaf, causeOf, type LoafFrame, type LoafSummary, type TaskCause,
+} from './attribution';
 import type { LongTaskEntry } from './compute';
 import type { LongAnimationFrameTiming } from './dom-types';
 import type { MeasurementWindow } from './measurement-window';
@@ -31,9 +33,13 @@ export class MainThreadTracker {
     if (this.loafSupported) this.observeFrames();
   }
 
-  /** Long tasks in this window, timed from its origin. */
-  longTasks(): LongTaskEntry[] {
-    return rebased(this.tasks, this.window_.origin);
+  /** Long tasks in this window, timed from its origin, each with the script behind it. */
+  longTasks(): (LongTaskEntry & { readonly cause: TaskCause | null })[] {
+    // Named before the times are rebased, while tasks and scripts share a timeline.
+    const named = this.tasks.map((t) => ({
+      ...t, cause: this.loafSupported ? causeOf(t, this.frames) : null,
+    }));
+    return rebased(named, this.window_.origin);
   }
 
   /**
@@ -71,6 +77,8 @@ export class MainThreadTracker {
             sourceUrl: s.sourceURL ?? '',
             durationMs: s.duration ?? 0,
             invoker: s.invoker ?? '',
+            ...(s.startTime === undefined ? {} : { startTime: s.startTime }),
+            ...(s.sourceFunctionName ? { functionName: s.sourceFunctionName } : {}),
           })),
         });
       }

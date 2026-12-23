@@ -35,6 +35,14 @@ describe('the full report', () => {
     }
   });
 
+  it('names the script behind a long task', async () => {
+    await open('longtasks');
+    await see(report, 'What ran');
+    // The test page's head script busy-waits for 130 ms.
+    await see(report, 'block.js');
+    await shoot(report, 'report-longtasks-named');
+  });
+
   it('follows its tab to the next page', async () => {
     await open('overview');
     await s.page.goto(`${site.url}?second`);

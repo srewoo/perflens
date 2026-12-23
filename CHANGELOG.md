@@ -14,6 +14,7 @@
 - **Slower than usual.** An optional watch on allowed sites saves a reading of each visit and
   marks the toolbar icon when a page is clearly slower than it usually is.
 - **Fix check.** After you copy a fix prompt, later readings say whether that finding is gone.
+- The Long tasks tab names the script that ran during each task, with its function or trigger.
 - Cold Run offers a machine speed (as it is, 2×, 4×, 6× slower) and a network (as it is, Fast
   4G, Slow 4G, 3G), chosen separately.
 - "No network" reloads a page offline, says whether it opens and lists what failed.
