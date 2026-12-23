@@ -1,6 +1,6 @@
 import { watchGrants } from '../access/registration';
 import type { Request, Response } from '../shared/messages';
-import { forgetTab, getColdState, onTabStatus, startColdRun } from './cold-run';
+import { abandon, forgetTab, getColdState, onTabStatus, startColdRun } from './cold-run';
 import { measureCoverage } from './coverage-run';
 import { checkOffline } from './offline-check';
 import { clearSiteData } from './site-data';
@@ -18,6 +18,11 @@ watchGrants();
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 chrome.tabs.onUpdated.addListener((tabId, info) => void onTabStatus(tabId, info.status));
+
+// Fires for PerfLens's own detach too, by which time the run is already closed.
+chrome.debugger?.onDetach.addListener((source) => {
+  if (source.tabId !== undefined) void abandon(source.tabId, true);
+});
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   void clearThrottling(tabId);

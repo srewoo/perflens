@@ -127,13 +127,17 @@ async function applyPass(
     ...(Object.keys(state.headers).length > 0 ? { headerMap: state.headers } : {}),
     ...(state.accessibility ? { accessibility: state.accessibility } : {}),
   });
-  state.run = run;
   state.history = await getRuns(run.url);
-  state.delta = deltaFrom(state.history, run);
+  // A saved Cold Run is shown as it was saved. The slowdown has ended, and anything
+  // measured since, such as a click, happened at full speed.
+  const kept = cold ? state.history.find((r) => r.id === run.id && r.runType === 'cold') : undefined;
+  state.run = kept ? { ...kept, categories: run.categories.map((c) =>
+    c.category === 'accessibility' ? c : kept.categories.find((k) => k.category === c.category) ?? c) } : run;
+  state.delta = deltaFrom(state.history, state.run);
   onRun();
 
   // The service worker saves a Cold Run. This covers the ones it could not score.
-  if (cold && (cold.phase !== 'done' || cold.captured)) return;
+  if (kept || (cold && (cold.phase !== 'done' || cold.captured))) return;
   const saved = await saveRun(run);
   state.history = saved.runs;
   state.rejectReason = saved.stored ? null : rejectReason(run);

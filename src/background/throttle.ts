@@ -85,6 +85,21 @@ export async function clearThrottling(tabId: number): Promise<void> {
   await detach(tabId);
 }
 
+/**
+ * Whether PerfLens still holds the tab, which is what keeps the slowdown on. Chrome's
+ * list of debugged tabs cannot say: it also counts DevTools and anything else attached.
+ * A command of our own fails once our session has gone.
+ */
+export async function isAttached(tabId: number): Promise<boolean> {
+  if (!chrome.debugger) return false;
+  try {
+    await chrome.debugger.sendCommand({ tabId }, 'Target.getTargetInfo');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function detach(tabId: number): Promise<void> {
   try {
     await chrome.debugger.detach({ tabId });

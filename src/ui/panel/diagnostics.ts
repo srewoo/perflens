@@ -19,7 +19,7 @@ export function diagnosticsBody(p: DiagnosticsParams): string {
   return `${p.note ? `<p class="ov-warn" role="alert">${esc(p.note)}</p>` : ''}
     ${section('JavaScript errors', errors(p.run))}
     ${section('Memory', memory(p.run))}
-    ${section('Unused JavaScript and CSS', coverage(p))}
+    ${section('Unused code', coverage(p))}
     ${section('Iframes', frames(p.frames))}
     ${section('Third parties', thirdParties(p.resources))}`;
 }

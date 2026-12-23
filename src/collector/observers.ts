@@ -11,7 +11,7 @@ import { MainThreadTracker } from './main-thread-tracker';
 import { MeasurementWindow } from './measurement-window';
 import { collectHeadSignals } from './page-signals';
 import { PaintTracker, type PaintReading } from './paint-tracker';
-import { ResourceLog, deliveryOf, toResourceEntries } from './resource-log';
+import { ResourceLog, deliveryOf, documentEntry, toResourceEntries } from './resource-log';
 import { ShiftTracker } from './shift-tracker';
 
 /**
@@ -100,7 +100,10 @@ export class Collector {
       network: networkKind(),
       memory: heapSample(),
       documentFromCache: documentFromCache(nav),
-      resources: toResourceEntries(entries, window_.origin),
+      resources: [
+        ...(nav && window_.origin === 0 && nav.responseEnd > 0 ? [documentEntry(nav)] : []),
+        ...toResourceEntries(entries, window_.origin),
+      ],
       resourcesTruncated: this.resources.truncated,
       longTasks: this.mainThread.longTasks().map((t) => ({
         startTime: Math.round(t.startTime), duration: Math.round(t.duration),

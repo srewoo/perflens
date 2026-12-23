@@ -4,7 +4,7 @@ import type { PerfRun } from '../shared/types';
 import { installChromeMock } from '../test/chrome-mock';
 import { snapshot } from '../test/fixtures';
 import { createBundle, parseBundle } from './bundle';
-import { redactUrl } from './redact';
+import { redactText, redactUrl } from './redact';
 import { TEAM_BUDGET_BYTES, clearTeamRuns, getTeamRuns, importRuns } from './store';
 
 const run = (id: string, url = 'https://acme.com/', timestamp = 1000): PerfRun =>
@@ -18,6 +18,14 @@ describe('redactUrl', () => {
       .toBe('https://acme.com/a?page=2&access_token=redacted');
     expect(redactUrl('https://acme.com/a?page=2')).toBe('https://acme.com/a?page=2');
     expect(redactUrl('script')).toBe('script');
+  });
+});
+
+describe('redactText', () => {
+  it('cleans a URL inside a longer message, and leaves other text alone', () => {
+    expect(redactText('GET https://api.acme.com/me?token=abc failed (401)'))
+      .toBe('GET https://api.acme.com/me?token=redacted failed (401)');
+    expect(redactText('checkout is not defined')).toBe('checkout is not defined');
   });
 });
 

@@ -26,9 +26,15 @@ export function redactUrl(text: string): string {
   }
 }
 
-/** Apply `redactUrl` to every string inside a plain-data value. */
+/** Clean every URL inside a longer text, such as an error message. */
+export function redactText(text: string): string {
+  if (/^https?:\/\/\S+$/i.test(text)) return redactUrl(text);
+  return text.replace(/https?:\/\/[^\s)"'<>]+/gi, (url) => redactUrl(url));
+}
+
+/** Apply `redactText` to every string inside a plain-data value. */
 export function redactDeep<T>(value: T): T {
-  if (typeof value === 'string') return redactUrl(value) as T;
+  if (typeof value === 'string') return redactText(value) as T;
   if (Array.isArray(value)) return value.map((v: unknown) => redactDeep(v)) as T;
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(

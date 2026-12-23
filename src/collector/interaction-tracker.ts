@@ -9,7 +9,7 @@ import type { LcpElement } from '../shared/types';
 
 /** The lowest threshold Chrome accepts. Left out, it hides everything under 104 ms. */
 const DURATION_THRESHOLD_MS = 16;
-/** Reported for an interaction too quick to have an entry, as web-vitals does. */
+/** Reported for an interaction too quick to have an entry: one frame's rounding. */
 const TOO_QUICK_MS = 8;
 
 type Timing = InteractionTimingLike & {

@@ -139,8 +139,9 @@ describe('Collector Core & Observers', () => {
     expect(snap.tbt).toBe(70);
     expect(snap.interacted).toBe(true);
     expect(snap.loaded).toBe(true);
-    expect(snap.resources).toHaveLength(1);
-    expect(snap.resources[0]?.renderBlocking).toBe(true);
+    // The page's own HTML comes first, so it counts towards weight.
+    expect(snap.resources.map((r) => r.initiatorType)).toEqual(['navigation', 'link']);
+    expect(snap.resources[1]?.renderBlocking).toBe(true);
     // Asserted field-by-field rather than as one object: a whole-object equality
     // here fails on every new signal even when nothing is broken, which trains
     // people to update the expectation without reading it.

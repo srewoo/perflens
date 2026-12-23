@@ -51,7 +51,8 @@ export function analyzeResources(
 
     const roll = byCat.get(cat) ?? blankRollup(cat);
     roll.count += 1;
-    roll.transferBytes += r.transferSize;
+    const size = weightOf(r);
+    roll.transferBytes += size;
     roll.decodedBytes += r.decodedBodySize;
     if (r.renderBlocking) roll.blockingCount += 1;
     if (blind) roll.hasBlindSpot = true;
@@ -59,13 +60,13 @@ export function analyzeResources(
 
     if (r.crossOrigin) {
       thirdParty.count += 1;
-      thirdParty.transferBytes += r.transferSize;
+      thirdParty.transferBytes += size;
       thirdParty.decodedBytes += r.decodedBodySize;
       if (r.renderBlocking) thirdParty.blockingCount += 1;
       if (blind) thirdParty.hasBlindSpot = true;
     }
 
-    pageWeight += r.transferSize;
+    pageWeight += size;
   }
 
   const rollups = [...byCat.values()]
@@ -185,6 +186,14 @@ function deriveIssues(
   }
 
   return issues;
+}
+
+/**
+ * What the file costs to download. A cached file transfers nothing this time, but a
+ * visitor without it pays its full size, so a warm reload must not read as weightless.
+ */
+function weightOf(r: ResourceEntry): number {
+  return r.transferSize > 0 ? r.transferSize : r.encodedBodySize;
 }
 
 export function categorize(r: ResourceEntry): ResourceCategory {

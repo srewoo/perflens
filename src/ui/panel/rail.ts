@@ -1,10 +1,13 @@
+import { canCompare } from '../../history/policy';
 import type { MetricId, PerfRun } from '../../shared/types';
 import { DISPLAY_ORDER, bandFor } from '../../shared/thresholds';
 import { esc } from '../format';
 
 /** Metric cards with sparklines, across the top of the panel. */
 export function metricRail(run: PerfRun, history: readonly PerfRun[]): string {
-  const chronological = [...history].reverse();
+  // Only runs taken the same way: a slowed-down run beside a normal one is not a trend.
+  const chronological = [...history].reverse()
+    .filter((r) => r.id !== run.id && canCompare(r, run).ok);
   const cards = DISPLAY_ORDER.slice(0, 5).map((id) => railCard(id, run, chronological));
   return `<div class="rail">${cards.join('')}</div>`;
 }

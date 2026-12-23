@@ -88,6 +88,7 @@ export function saveRun(run: PerfRun): Promise<SaveResult> {
   return serialize(async () => {
     const key = keyFor(run.url);
     const existing = await getRuns(run.url);
+    // The stored reading of the same view, which this one would replace.
     const last = existing.find((r) => r.id === run.id) ?? existing[0];
     if (!shouldStore(run, last)) return { runs: existing, stored: false };
 
@@ -97,6 +98,13 @@ export function saveRun(run: PerfRun): Promise<SaveResult> {
     await updateIndex(run.url, byteLength(list), run.timestamp);
     await enforceGlobalBudget();
     return { runs: list, stored: true };
+  });
+}
+
+export function removeRun(url: string, id: string): Promise<void> {
+  return serialize(async () => {
+    const kept = (await getRuns(url)).filter((r) => r.id !== id);
+    await chrome.storage.local.set({ [keyFor(url)]: kept });
   });
 }
 

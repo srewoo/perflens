@@ -75,7 +75,7 @@
           slow INP can lower the score. A quick one cannot hide a page that was blocked while it loaded.</li>
         <li><b>TBT is fixed 2 seconds after load.</b> Total Blocking Time counts long tasks up to then,
           which includes an app starting up, and does not drift upwards while the app keeps working.
-          Lighthouse waits for the page to go quiet instead, so its figure can be higher.</li>
+          Lighthouse counts from first paint until the page goes quiet, so the two figures differ in both directions.</li>
       </ul>
       <p>What should <em>not</em> move is anything already final: LCP (fixed at your first
         interaction), FCP, TTFB and TBT. If those change between two readings of one page load,
@@ -85,19 +85,16 @@
       <p>INP needs a real interaction. Click, tap or type on the page and responsiveness also counts
         what you experienced, and not only blocking time.</p>
       <p>A provisional score is never compared against a non-provisional one — the two have
-        different bases. Passive provisional readings aren't stored at all. The one
-        exception is a deliberate <b>Cold Run</b>: it is kept as a baseline even while provisional
-        (otherwise cold history could never accumulate) and is only ever compared with another
-        provisional cold run.</p>
+        different bases. Both are stored, and History marks which is which.</p>
 
       <h2>Readings that aren't stored</h2>
       <p>A reading taken before the page finishes loading is tagged
         <span class="mono">loading</span> and never written to history — the values are still
-        moving. Repeated passive reads of an unchanged page aren't stored either, so the
-        20-run window holds real baselines instead of duplicates.</p>
+        moving. One page view is one entry however often it is read, and when the 20-run
+        window is full, unnamed passive readings go before Cold Runs and named runs.</p>
 
       <h2>Grade bands</h2>
-      <p>Aligned to Lighthouse's boundaries so the same colour means the same thing across tools:
+      <p>The same boundaries Lighthouse uses, although the scores behind them are worked out differently:
         <span class="mono">≥ 90</span> green, <span class="mono">50–89</span> amber,
         <span class="mono">&lt; 50</span> red.</p>
 

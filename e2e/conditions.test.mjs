@@ -50,6 +50,28 @@ describe('changing the conditions a page is measured under', () => {
     assert.deepEqual(s.errors, []);
   });
 
+  it('saves nothing when the slowdown is cancelled part-way', async () => {
+    const stored = () => s.browser.worker.evaluate(async () =>
+      Object.entries(await chrome.storage.local.get(null))
+        .filter(([key]) => key.startsWith('perflens:runs:')).flatMap(([, runs]) => runs).length);
+    const before = await stored();
+    await act(s.popup, 'cold');
+    await choose(s.popup, 'machine', '6');
+    await choose(s.popup, 'network', '3g');
+    await act(s.popup, 'cold-start');
+    await s.page.bringToFront();
+    await s.page.waitForTimeout(700); // mid-load: 3G delays every request by 2 seconds
+    // Stands in for Cancel on Chrome's debugging bar, which automation cannot press.
+    await s.browser.worker.evaluate(async (url) => {
+      const tab = (await chrome.tabs.query({})).find((t) => t.url === url);
+      await chrome.debugger.detach({ tabId: tab.id });
+    }, s.page.url());
+    await s.popup.getByText('switched off before the page finished').waitFor({ timeout: 20_000 });
+    await s.page.waitForTimeout(4000);
+    assert.equal(await stored(), before);
+    await act(s.popup, 'back');
+  });
+
   it('says a page without a service worker does not open offline, and restores it', async () => {
     await act(s.popup, 'cold');
     await choose(s.popup, 'network', 'offline');

@@ -36,4 +36,10 @@
 - Production apps on private network addresses get a score.
 - Moving to a new query string, such as `?page=2`, counts as a route change.
 - Every export blanks query values that look like credentials, and names the conditions.
+- A slowed-down Cold Run that is cancelled part-way is not saved, and a saved one is shown as
+  it was saved. Trends and regression tags never set runs taken under different conditions
+  against each other.
+- Page weight counts cached files and the page's own HTML, so a warm reload no longer reads
+  as weightless and passes every weight budget.
+- Passive readings are saved without needing an interaction first.
 - The scoring page no longer says a score means the same as Lighthouse's.

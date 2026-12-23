@@ -16,8 +16,8 @@ describe('shouldStore', () => {
   it('keeps a Cold Run even when provisional (deliberate baseline)', () => {
     expect(shouldStore(mk({ inp: null, interacted: false }, 'cold'))).toBe(true);
   });
-  it('drops a provisional passive warm run', () => {
-    expect(shouldStore(mk({ inp: null, interacted: false }, 'warm'))).toBe(false);
+  it('keeps a provisional passive reading, since clicking the page closes the popup', () => {
+    expect(shouldStore(mk({ inp: null, interacted: false }, 'warm'))).toBe(true);
   });
   it('keeps a non-provisional warm run', () => {
     expect(shouldStore(mk({}, 'warm'))).toBe(true);

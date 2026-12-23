@@ -75,6 +75,12 @@ describe('mountSurface — first read', () => {
 });
 
 describe('cold runs', () => {
+  /** The surface polls until the run ends. Left running, it would reload during a later test. */
+  async function endColdRun(): Promise<void> {
+    mock.cold = { phase: 'done', captured: false, interrupted: true };
+    await vi.waitFor(() => expect(root.textContent).toContain('switched off'));
+  }
+
   it('labels the reading cold for as long as the tab stays the cold one', async () => {
     // The flag is read, never consumed: a long-lived surface (panel, pop-out)
     // must keep labelling post-reload readings `cold` across re-reads.
@@ -136,6 +142,7 @@ describe('cold runs', () => {
     const msg = mock.runtimeMessages.find((m) => m.type === 'PERFLENS_COLD_RUN');
     expect(msg).toMatchObject({ throttle: 'none' });
     expect(root.textContent).toContain('Starting Cold Run');
+    await endColdRun();
   });
 
   it('passes the chosen throttling profile through to the service worker', async () => {
@@ -155,6 +162,7 @@ describe('cold runs', () => {
     expect(mock.runtimeMessages.find((m) => m.type === 'PERFLENS_COLD_RUN'))
       .toMatchObject({ throttle: 'slow-4g-4x' });
     expect(root.textContent).toContain('Starting Cold Run');
+    await endColdRun();
   });
 
   it('waits for a slow page, then shows the reading as slowed down', async () => {
@@ -173,6 +181,29 @@ describe('cold runs', () => {
     await vi.advanceTimersByTimeAsync(1000);
     vi.useRealTimers();
     expect(root.textContent).toContain('throttled');
+  });
+
+  it('shows a saved Cold Run as it was saved, not with what happened at full speed since', async () => {
+    mock.cold = { phase: 'done', captured: false, visit: 'visit-1', throttle: '3g-6x' };
+    mount();
+    await settle();
+    expect(root.textContent).toContain('Slowed to');
+    mock.snapshot = { ...mock.snapshot, inp: 999 };
+    root.querySelector<HTMLElement>('[data-action="refresh"]')?.click();
+    await settle();
+    expect(storedRuns().map((r) => r.metrics.INP.value)).toEqual([150]);
+    expect(root.textContent).not.toContain('999');
+  });
+
+  it('says so when the slowdown was cancelled', async () => {
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
+    await settle();
+    mock.cold = { phase: 'done', captured: false, interrupted: true };
+    root.querySelector<HTMLElement>('[data-action="cold-start"]')?.click();
+    await settle();
+    expect(root.textContent).toContain('switched off before the page finished');
   });
 
   it('says so when the page moved on before it could be measured', async () => {

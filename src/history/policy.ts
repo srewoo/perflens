@@ -17,12 +17,10 @@ export const MIN_WRITE_INTERVAL_MS = 60_000;
 export const MEANINGFUL_SCORE_DELTA = 3;
 
 /**
- * Suppressed (dev-build) and still-loading runs are never stored. A deliberate
- * Cold Run is always kept as a baseline — even before an interaction makes it
- * non-provisional — otherwise cold history could never accumulate. Passive warm
- * runs are only kept once non-provisional, and only when they say something new:
- * without this, every popup open writes a near-identical row and the 20-run
- * window fills with duplicates instead of real baselines (R-H1).
+ * Suppressed (dev-build) and still-loading runs are never stored. A Cold Run is always
+ * kept. A passive reading is kept too, provisional or not, since clicking the page closes
+ * the popup and would otherwise leave History empty. It is kept only when it says
+ * something new, and `capRuns` drops passive readings before any baseline (R-H1).
  *
  * `last` is the stored reading of the same view when there is one, which this run then
  * replaces, and otherwise the newest run.
@@ -33,14 +31,17 @@ export function shouldStore(run: PerfRun, last?: PerfRun): boolean {
   // The surface no longer knows this view was a Cold Run. Keep what was measured then.
   if (last?.id === run.id && last.runType !== run.runType) return false;
   // A view already stored is rewritten only when it has something new to say.
-  if (run.runType === 'cold') return last?.id !== run.id || !isDuplicateOf(run, last);
-  if (run.provisional) return false;
   return !isDuplicateOf(run, last);
 }
+
+const METRICS: readonly MetricId[] = ['LCP', 'INP', 'CLS', 'TBT', 'FCP', 'TTFB'];
 
 /** A passive re-read of the same page state, close in time and score. */
 function isDuplicateOf(run: PerfRun, last: PerfRun | undefined): boolean {
   if (!last || last.runType !== run.runType || last.navType !== run.navType) return false;
+  // The same view is rewritten whenever a number on it moved, whatever the score did.
+  if (last.id === run.id) return METRICS.every((id) => last.metrics[id].value === run.metrics[id].value);
+  if (run.runType === 'cold') return false;
   const elapsed = run.timestamp - last.timestamp;
   if (elapsed < 0 || elapsed >= MIN_WRITE_INTERVAL_MS) return false;
   if (last.score === null || run.score === null) return false;

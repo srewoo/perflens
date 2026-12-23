@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getRuns, saveRun, clearUrl, clearAll, storageUsage, urlCount } from './store';
+import { getRuns, saveRun, removeRun, clearUrl, clearAll, storageUsage, urlCount } from './store';
 import type { PerfRun } from '../shared/types';
 import { SCHEMA_VERSION } from '../shared/types';
 
@@ -126,13 +126,22 @@ describe('History Store (chrome.storage.local persistence)', () => {
     const cold: PerfRun = { ...sampleRun, runType: 'cold', score: 80 };
     await saveRun(cold);
     expect((await saveRun({ ...cold, timestamp: cold.timestamp + 1000 })).stored).toBe(false);
-    await saveRun({ ...cold, timestamp: cold.timestamp + 2000, score: 86 });
-    expect((await getRuns(cold.url)).map((r) => r.score)).toEqual([86]);
+    // The score can stay put while a number on the view moves. History must follow.
+    const slower = { ...cold.metrics, INP: { ...cold.metrics.INP, value: 304 } };
+    await saveRun({ ...cold, timestamp: cold.timestamp + 2000, metrics: slower });
+    expect((await getRuns(cold.url)).map((r) => r.metrics.INP.value)).toEqual([304]);
 
     // A surface opened later no longer knows the view was a Cold Run.
     const passive: PerfRun = { ...cold, runType: 'warm', timestamp: cold.timestamp + 5000 };
     expect((await saveRun(passive)).stored).toBe(false);
     expect((await getRuns(cold.url))[0]?.runType).toBe('cold');
+  });
+
+  it('removes one run and leaves the rest', async () => {
+    await saveRun(sampleRun);
+    await saveRun({ ...sampleRun, id: 'run-2', timestamp: sampleRun.timestamp + 90_000 });
+    await removeRun(sampleRun.url, 'run-2');
+    expect((await getRuns(sampleRun.url)).map((r) => r.id)).toEqual(['run-1']);
   });
 
   it('saves multiple runs newest first', async () => {

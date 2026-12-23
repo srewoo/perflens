@@ -12,6 +12,8 @@ export interface ColdState {
   readonly before?: string;
   /** The view that was measured. Unset when nothing was. */
   readonly visit?: string;
+  /** The slowdown was switched off part-way, so there is nothing honest to keep. */
+  readonly interrupted?: boolean;
   /** The reading is in History. */
   readonly captured: boolean;
   readonly throttle?: ThrottleProfile;

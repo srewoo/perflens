@@ -55,7 +55,7 @@ export function longTasksTab(snap: CollectorSnapshot): string {
     )
     .join('');
   return `<div class="restable-wrap">
-    <p class="ov-note">${snap.longTasks.length} long task(s) · total blocking time <b>${ms(tbt)}</b> (blocking = time over the 50ms threshold).</p>
+    <p class="ov-note">${snap.longTasks.length} long task(s) so far, blocking for <b>${ms(tbt)}</b> in all (the time over 50ms in each). The TBT metric is lower when some came later: it stops 2 seconds after load.</p>
     <table class="restable">
       <thead><tr><th class="num">Start</th><th class="num">Duration</th><th class="num">Blocking</th></tr></thead>
       <tbody>${rows}</tbody>

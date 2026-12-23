@@ -132,8 +132,8 @@ function sparkline(scores: readonly number[]): string {
 }
 
 function historyRow(r: PerfRun, prev: PerfRun | undefined, staged: PerfRun | undefined): string {
-  const reg = prev ? regressed(prev, r) : false;
   const cmp = prev ? canCompare(prev, r) : { ok: false };
+  const reg = prev && cmp.ok ? regressed(prev, r) : false;
   // Only show a delta the two runs can actually support. Differing conditions or
   // scoring versions make the subtraction meaningless, not merely approximate.
   const delta =

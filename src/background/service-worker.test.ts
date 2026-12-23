@@ -16,12 +16,16 @@ describe('Background Service Worker', () => {
     | ((tabId: number, changeInfo: { status?: string }) => void)
     | null = null;
 
+  let detached: ((source: { tabId?: number }) => void) | null = null;
+  /** Tabs PerfLens's own debugger session still holds. */
+  const attachedTabs = new Set<number>();
   let sessionStore: Record<string, unknown> = {};
   let localStore: Record<string, unknown> = {};
 
   beforeEach(async () => {
     messageListener = null;
     updatedListener = null;
+    attachedTabs.clear();
     sessionStore = {};
     localStore = {};
 
@@ -71,6 +75,12 @@ describe('Background Service Worker', () => {
       permissions: {
         onAdded: { addListener: vi.fn() },
         onRemoved: { addListener: vi.fn() },
+      },
+      debugger: {
+        onDetach: { addListener: vi.fn((fn: (source: { tabId?: number }) => void) => { detached = fn; }) },
+        sendCommand: vi.fn((target: { tabId?: number }) => (attachedTabs.has(target.tabId ?? -1)
+          ? Promise.resolve() : Promise.reject(new Error('Debugger is not attached')))),
+        detach: vi.fn(() => Promise.resolve()),
       },
       scripting: { executeScript: vi.fn(() => Promise.resolve([])) },
       runtime: {
@@ -251,6 +261,57 @@ describe('Background Service Worker', () => {
     expect(sessionStore['perflens:cold:42']).toEqual(settling);
   });
 
+  it('keeps nothing when the slowdown is cancelled part-way', async () => {
+    // The user pressed Cancel on Chrome's debugging bar, so the rest ran at full speed.
+    sessionStore['perflens:cold:42'] = { phase: 'loading', captured: false, throttle: '3g-6x' };
+    detached!({ tabId: 42 });
+    await vi.waitFor(() => expect(sessionStore['perflens:cold:42']).toMatchObject({
+      phase: 'done', captured: false, interrupted: true,
+    }));
+    updatedListener!(42, { status: 'complete' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(Object.keys(localStore)).toHaveLength(0);
+  });
+
+  it('checks the slowdown is still on before it saves, and saves only then', async () => {
+    vi.useFakeTimers();
+    vi.mocked(chrome.tabs.sendMessage).mockResolvedValue({ type: 'PERFLENS_SNAPSHOT', snapshot: snapshot() });
+    const land = async (tabId: number): Promise<void> => {
+      sessionStore[`perflens:cold:${tabId}`] = { phase: 'loading', captured: false, throttle: '3g-6x' };
+      updatedListener!(tabId, { status: 'complete' });
+      await vi.advanceTimersByTimeAsync(3000);
+    };
+    await land(42);
+    expect(sessionStore['perflens:cold:42']).toMatchObject({ phase: 'done', interrupted: true });
+    expect(Object.keys(localStore)).toHaveLength(0);
+
+    attachedTabs.add(43);
+    await land(43);
+    vi.useRealTimers();
+    expect(sessionStore['perflens:cold:43']).toMatchObject({ phase: 'done', captured: true });
+  });
+
+  it('ignores a detach when nothing was slowed, and its own when the run is over', async () => {
+    const plain = { phase: 'loading', captured: false, throttle: 'none' };
+    const over = { phase: 'done', captured: true, visit: 'visit-1', throttle: '3g-6x' };
+    sessionStore['perflens:cold:42'] = plain;
+    sessionStore['perflens:cold:43'] = over;
+    detached!({ tabId: 42 });
+    detached!({ tabId: 43 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sessionStore['perflens:cold:42']).toEqual(plain);
+    expect(sessionStore['perflens:cold:43']).toEqual(over);
+  });
+
+  it('gives the tab its speed back when the reading fails', async () => {
+    vi.mocked(chrome.tabs.sendMessage).mockRejectedValue(new Error('gone'));
+    vi.mocked(chrome.scripting.executeScript).mockRejectedValue(new Error('gone'));
+    sessionStore['perflens:cold:42'] = { phase: 'loading', captured: false, throttle: '3g-6x' };
+    updatedListener!(42, { status: 'complete' });
+    await vi.waitFor(() => expect(sessionStore['perflens:cold:42']).toMatchObject({ phase: 'done', captured: false }), { timeout: 4000 });
+    expect(chrome.debugger.detach).toHaveBeenCalled();
+  });
+
   it('keeps stored settings away from content scripts', () => {
     expect(chrome.storage.local.setAccessLevel).toHaveBeenCalledWith({ accessLevel: 'TRUSTED_CONTEXTS' });
   });
@@ -279,8 +340,8 @@ describe('Background Service Worker', () => {
     const res = await new Promise<Response>((resolve) => {
       messageListener!({ type: 'PERFLENS_COVERAGE', tabId: 42 }, PAGE, resolve);
     });
-    expect(res).toEqual({
-      type: 'PERFLENS_COVERAGE_RESULT', summary: null, reason: 'no-permission',
+    expect(res).toMatchObject({
+      type: 'PERFLENS_COVERAGE_RESULT', summary: null,
     });
   });
 

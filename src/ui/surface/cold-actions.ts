@@ -55,6 +55,9 @@ export function coldActions(s: Surface): ActionMap {
       cold = await readColdState(state.tabId);
     }
     if (state.overlay !== 'cold') return;
+    if (cold?.interrupted) {
+      return setup('The slowdown was switched off before the page finished, so nothing was saved. Leave Chrome\'s debugging bar alone until the reading appears.');
+    }
     if (cold?.phase === 'done' && !cold.visit) {
       return setup('The page went to another address before it could be measured. Start the Cold Run from the page it ends up on.');
     }

@@ -50,6 +50,28 @@ export class ResourceLog {
   }
 }
 
+/**
+ * The page's own HTML as a request, so it counts towards weight and shows on the
+ * waterfall. A navigation entry's duration runs to the end of the load, so its end here
+ * is when the response finished.
+ */
+export function documentEntry(nav: PerformanceNavigationTiming): ResourceEntry {
+  return {
+    name: nav.name,
+    initiatorType: 'navigation',
+    transferSize: nav.transferSize,
+    encodedBodySize: nav.encodedBodySize,
+    decodedBodySize: nav.decodedBodySize,
+    duration: Math.round(nav.responseEnd),
+    startTime: 0,
+    renderBlocking: false,
+    crossOrigin: false,
+    redirected: nav.redirectEnd - nav.redirectStart > 0,
+    delivery: deliveryOf(nav as unknown as ResourceTimingWithBlocking),
+    ttfbMs: nav.responseStart > 0 ? Math.round(nav.responseStart) : null,
+  };
+}
+
 /** Reduce raw timing entries to what scoring and the waterfall need. */
 export function toResourceEntries(
   entries: readonly PerformanceResourceTiming[],

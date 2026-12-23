@@ -23,6 +23,13 @@ describe('categorize', () => {
 });
 
 describe('analyzeResources', () => {
+  it('counts a cached file at its size, so a warm reload is not weightless', () => {
+    const cached = res({ transferSize: 0, encodedBodySize: 900, delivery: 'cache' });
+    const a = analyzeResources([cached, res({ name: 'https://acme.com/b.js' })]);
+    expect(a.pageWeightBytes).toBe(1900);
+    expect(a.rollups[0]?.transferBytes).toBe(1900);
+  });
+
   it('rolls up per-type transfer and counts blocking', () => {
     const a = analyzeResources([
       res({ initiatorType: 'img', name: 'https://acme.com/hero.jpg', transferSize: 300 * 1024 }),

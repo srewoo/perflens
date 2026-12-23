@@ -3,6 +3,8 @@ import { buildRun } from '../../scoring/build-run';
 import type { ResourceEntry } from '../../shared/messages';
 import { env, snapshot } from '../../test/fixtures';
 import { byThirdParty, diagnosticsBody, type DiagnosticsParams } from './diagnostics';
+import { historyTab } from './history-tab';
+import { metricRail } from './rail';
 import { NO_FILTER, labels, waterfallTab } from './waterfall';
 
 const res = (name: string, over: Partial<ResourceEntry> = {}): ResourceEntry => ({
@@ -74,5 +76,22 @@ describe('milestone labels', () => {
     const at = (t: number): string => String(t);
     expect(labels([{ name: 'load', at: 90 }, { name: 'FCP', at: 40 }, { name: 'LCP', at: 93 }], at))
       .toEqual([{ left: 40, text: 'FCP' }, { left: 90, text: 'load · LCP' }]);
+  });
+});
+
+describe('metricRail and historyTab', () => {
+  const at = (id: string, lcp: number, throttle: 'none' | '3g-6x' = 'none') => buildRun(
+    snapshot({ lcp }),
+    { id, timestamp: 1, runType: 'cold', ...(throttle === 'none' ? {} : { throttle }) },
+  );
+
+  it('do not set a slowed-down run against a normal one', () => {
+    const slowed = at('a', 6.3, '3g-6x');
+    const now = at('b', 2);
+    expect(metricRail(now, [slowed])).not.toMatch(/[▲▼]/);
+    expect(metricRail(now, [at('c', 2.5)])).toContain('▼ 0.50s');
+    const tab = historyTab([slowed, now]);
+    expect(tab).toContain('3G, CPU 6× slower');
+    expect(tab).not.toContain('regression');
   });
 });
