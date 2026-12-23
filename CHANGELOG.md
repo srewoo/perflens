@@ -19,8 +19,8 @@
 ### Changed
 - **PerfLens runs only on pages you choose.** It used to run on every page. Allow a site in
   Settings to measure it from the start of each load.
-- **Scores are not comparable with 2.x.** Responsiveness now counts once, as INP or as TBT
-  until there is an interaction, and the TBT curve was corrected. Older runs stay in History
+- **Scores are not comparable with 2.x.** Responsiveness now counts once, as the worse of
+  INP and TBT. TBT covers the 2 seconds after load as well, and its curve was corrected. Older runs stay in History
   but are not compared with new ones.
 - Slow 4G and Fast 4G use Chrome DevTools' request delays. They were too short before.
 - Time savings no longer add up files that load at the same time.
@@ -30,4 +30,10 @@
 
 ### Fixed
 - Slow connections are no longer all reported as 4G.
+- Interactions under 104 ms count. A quick page used to look as if nobody had used it.
+- History keeps one entry per page view, and drops unnamed passive readings before named runs
+  and Cold Runs.
+- Production apps on private network addresses get a score.
+- Moving to a new query string, such as `?page=2`, counts as a route change.
+- Every export blanks query values that look like credentials, and names the conditions.
 - The scoring page no longer says a score means the same as Lighthouse's.

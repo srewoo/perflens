@@ -36,10 +36,9 @@ By default, nothing. There are two exceptions, and you start both:
    as `https://example.com`, the device type you picked and your key. If you separately choose
    "This URL", it sends the full page address. It never sends your readings.
    [Google's privacy policy](https://policies.google.com/privacy) covers what Google receives.
-2. **Files and text you export.** They go only where you put them. Before saving a file for
-   your team or a prompt for a coding agent, PerfLens removes URL fragments, and query values
-   whose names look like credentials. It cannot recognise every secret, so check before you
-   send. The Markdown, JSON, CSV and trace exports are not cleaned this way.
+2. **Files and text you export.** They go only where you put them. Before saving or
+   copying any of them, PerfLens removes URL fragments, and query values whose names look
+   like credentials. It cannot recognise every secret, so check before you send.
 
 ## Permissions
 
