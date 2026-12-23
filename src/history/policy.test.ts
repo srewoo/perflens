@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  shouldStore, canCompare, pushCapped, regressed, evictionPlan, MAX_RUNS_PER_URL,
+  shouldStore, canCompare, capRuns, regressed, evictionPlan, MAX_RUNS_PER_URL,
   MIN_WRITE_INTERVAL_MS,
 } from './policy';
 import { buildRun } from '../scoring/build-run';
@@ -88,15 +88,39 @@ describe('canCompare refuses unlike conditions', () => {
   });
 });
 
-describe('pushCapped', () => {
-  it('keeps only the most recent MAX_RUNS_PER_URL', () => {
-    let list: PerfRun[] = [];
-    for (let i = 0; i < 25; i++) list = pushCapped(list, mk({}));
-    expect(list).toHaveLength(MAX_RUNS_PER_URL);
+describe('capRuns', () => {
+  it('keeps only the most recent runs', () => {
+    const list = Array.from({ length: 25 }, () => mk({}));
+    expect(capRuns(list)).toEqual(list.slice(0, MAX_RUNS_PER_URL));
+  });
+
+  it('drops passive readings before an older Cold Run', () => {
+    const baseline = mk({}, 'cold');
+    const list = [...Array.from({ length: 24 }, () => mk({}, 'warm')), baseline];
+    expect(capRuns(list)).toHaveLength(MAX_RUNS_PER_URL);
+    expect(capRuns(list)).toContain(baseline);
+  });
+
+  it('still takes a new reading when everything older was deliberate', () => {
+    const fresh = mk({}, 'warm');
+    const list = [fresh, ...Array.from({ length: MAX_RUNS_PER_URL }, () => mk({}, 'cold'))];
+    expect(capRuns(list)[0]).toBe(fresh);
+    expect(capRuns(list)).toHaveLength(MAX_RUNS_PER_URL);
   });
 });
 
 describe('regressed (R-H3)', () => {
+  it('ignores a change too small to matter, however large as a percentage', () => {
+    expect(regressed(mk({ cls: 0.001 }), mk({ cls: 0.002 }))).toBe(false);
+    expect(regressed(mk({ cls: 0.02 }), mk({ cls: 0.04 }))).toBe(true);
+  });
+
+  it('leaves out INP from a run the accessibility scan disturbed', () => {
+    const scanned = { ...mk({ inp: 199 }), tags: ['a11y-scanned' as const] };
+    expect(regressed(mk({ inp: 100 }), scanned)).toBe(false);
+    expect(regressed(mk({ inp: 100 }), mk({ inp: 199 }))).toBe(true);
+  });
+
   it('flags a >10% score drop', () => {
     const prev = mk({ lcp: 2.4 });
     const curr = mk({ lcp: 3.9, cls: 0.2, tbt: 500 });

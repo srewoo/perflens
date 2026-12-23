@@ -49,7 +49,7 @@
         <tbody>
           <tr><td>LCP</td><td class="num">35%</td><td class="num">2.5s</td><td class="num">4.0s</td></tr>
           <tr><td>INP</td><td class="num">30%</td><td class="num">200ms</td><td class="num">500ms</td></tr>
-          <tr><td>TBT, until there is an INP</td><td class="num">30%</td><td class="num">150ms</td><td class="num">350ms</td></tr>
+          <tr><td>TBT</td><td class="num">30%</td><td class="num">150ms</td><td class="num">350ms</td></tr>
           <tr><td>TBT, with a slower machine</td><td class="num">30%</td><td class="num">200ms</td><td class="num">600ms</td></tr>
           <tr><td>CLS</td><td class="num">25%</td><td class="num">0.10</td><td class="num">0.25</td></tr>
           <tr><td>FCP</td><td class="num">10%</td><td class="num">1.8s</td><td class="num">3.0s</td></tr>
@@ -57,7 +57,7 @@
       </table>
       <p>The limits for LCP, INP and CLS are Google's Core Web Vitals limits. TBT depends on processor speed, so
         it uses Lighthouse's desktop limits at full speed and its mobile ones when you slow the machine
-        down. If a metric is missing, its weight is shared among the rest.</p>
+        down. INP and TBT share one 30% slot, and the worse of the two fills it. If a metric is missing, its weight is shared among the rest.</p>
       <p>The coloured band chip next to each metric is a separate thing: it uses the official Web
         Vitals good / needs-improvement / poor boundaries, which is why a metric can show a green
         chip and still contribute a sub-score of 90 rather than 100.</p>
@@ -70,19 +70,20 @@
           towards the worst 5-second session window. A page read after 60s of scrolling can score
           lower than the same page read at 5s. The <span class="mono">Window</span> chip shows how
           long the reading covers — compare readings with similar windows.</li>
-        <li><b>INP replaces TBT.</b> Until you interact, there is no INP, so TBT stands in for
-          responsiveness and the score is <span class="mono">provisional</span>. Once you interact, INP
-          takes over that 30%. The score can move without the page having changed.</li>
-        <li><b>TBT is fixed at load.</b> Total Blocking Time counts only long tasks inside the
-          load window, so it does not drift upwards while a busy single-page app keeps working.</li>
+        <li><b>INP joins TBT.</b> Until you interact, there is no INP, so only TBT counts for
+          responsiveness and the score is <span class="mono">provisional</span>. Once you interact, a
+          slow INP can lower the score. A quick one cannot hide a page that was blocked while it loaded.</li>
+        <li><b>TBT is fixed 2 seconds after load.</b> Total Blocking Time counts long tasks up to then,
+          which includes an app starting up, and does not drift upwards while the app keeps working.
+          Lighthouse waits for the page to go quiet instead, so its figure can be higher.</li>
       </ul>
       <p>What should <em>not</em> move is anything already final: LCP (fixed at your first
         interaction), FCP, TTFB and TBT. If those change between two readings of one page load,
         that is a bug — please report it.</p>
 
       <h2>The provisional score</h2>
-      <p>INP needs a real interaction. Click, tap or type on the page and responsiveness is scored from
-        what you experienced instead of from blocking time.</p>
+      <p>INP needs a real interaction. Click, tap or type on the page and responsiveness also counts
+        what you experienced, and not only blocking time.</p>
       <p>A provisional score is never compared against a non-provisional one — the two have
         different bases. Passive provisional readings aren't stored at all. The one
         exception is a deliberate <b>Cold Run</b>: it is kept as a baseline even while provisional

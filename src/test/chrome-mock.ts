@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { OfflineOutcome } from '../background/offline-check';
+import type { ColdState } from '../shared/cold';
 import type { CollectorSnapshot } from '../shared/messages';
 
 /**
@@ -17,7 +18,7 @@ export interface ChromeMock {
   /** Snapshot handed back to the next GET_SNAPSHOT. Reassign to simulate change. */
   snapshot: CollectorSnapshot;
   /** Cold state the fake service worker reports. */
-  cold: { wasCold: boolean; captured: boolean };
+  cold: ColdState | null;
   /** Make the collector unreachable, as if the tab had navigated away. */
   collectorGone: boolean;
   /** Whether a requested throttled Cold Run is allowed to succeed. */
@@ -42,7 +43,7 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
     tabMessages: [],
     runtimeMessages: [],
     snapshot,
-    cold: { wasCold: false, captured: false },
+    cold: null,
     collectorGone: false,
     throttleGranted: true,
     offline: { report: null },
@@ -74,7 +75,7 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
         state.runtimeMessages.push(msg);
         switch (msg.type) {
           case 'PERFLENS_COLD_STATE':
-            return { type: 'PERFLENS_COLD_FLAG', throttle: 'none', ...state.cold };
+            return { type: 'PERFLENS_COLD_FLAG', cold: state.cold };
           case 'PERFLENS_COLD_RUN':
             return { type: 'PERFLENS_COLD_STARTED', throttled: state.throttleGranted };
           case 'PERFLENS_OFFLINE':
@@ -133,13 +134,6 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
   };
 
   (globalThis as unknown as { chrome: unknown }).chrome = chromeMock;
-  if (!globalThis.crypto?.randomUUID) {
-    let n = 0;
-    Object.defineProperty(globalThis, 'crypto', {
-      configurable: true,
-      value: { ...globalThis.crypto, randomUUID: () => `test-uuid-${++n}` },
-    });
-  }
   return state;
 }
 

@@ -16,7 +16,7 @@ export function findingsBlock(run: PerfRun, limit = 3): string {
     if (run.score === null) return '';
     return `<div class="findhead"><h3>Findings</h3></div>
       <div class="finding"><div class="body"><div class="title" style="color:var(--good)">Nothing worth fixing right now</div>
-      <div class="why">All measured metrics are within budget.</div></div></div>`;
+      <div class="why">Nothing PerfLens measured stands out as slow.</div></div></div>`;
   }
   const shown = run.findings.slice(0, limit);
   const hidden = run.findings.length - shown.length;

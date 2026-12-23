@@ -1,5 +1,6 @@
 import type { CategoryScore, PerfRun } from '../shared/types';
 import { gain } from '../ui/format';
+import { describeThrottle } from '../shared/throttle';
 
 /**
  * Pure export serialisers (PRD F10). JSON is schema-versioned so downstream
@@ -16,7 +17,7 @@ export function toCSV(runs: readonly PerfRun[]): string {
   const header = [
     'timestamp', 'url', 'runType', 'navType', 'provisional',
     'score', 'LCP_s', 'INP_ms', 'CLS', 'TBT_ms', 'FCP_s', 'TTFB_ms',
-    'accessibility', 'bestPractices', 'seo',
+    'accessibility', 'bestPractices', 'seo', 'conditions', 'cache', 'network', 'runName',
   ];
   const rows = runs.map((r) =>
     [
@@ -29,6 +30,7 @@ export function toCSV(runs: readonly PerfRun[]): string {
       metric(r, 'LCP'), metric(r, 'INP'), metric(r, 'CLS'),
       metric(r, 'TBT'), metric(r, 'FCP'), metric(r, 'TTFB'),
       cat(r, 'accessibility'), cat(r, 'best-practices'), cat(r, 'seo'),
+      describeThrottle(r.context.throttle), r.context.cache, r.context.network, r.label ?? '',
     ]
       .map(csvCell)
       .join(','),
@@ -41,7 +43,7 @@ export function toMarkdown(run: PerfRun): string {
   const c = run.context;
   const scoreLine =
     run.score === null
-      ? '**Score:** — (dev build, not meaningful)'
+      ? `**Score:** — (${run.environment.build === 'development' ? 'dev build, not meaningful' : 'nothing was measured'})`
       : `**PerfLens Score: ${run.score}/100** (${verdict(run)})${run.provisional ? ' · _provisional_' : ''}`;
 
   const context = `\`Cache: ${c.cache} · Network: ${c.network} · Device: ${
@@ -54,7 +56,7 @@ export function toMarkdown(run: PerfRun): string {
 
   const findings =
     run.findings.length === 0
-      ? '_No significant issues — within budget._'
+      ? '_No significant issues found._'
       : run.findings
           .slice(0, 5)
           .map(
@@ -72,6 +74,7 @@ ${scoreLine}
 - **URL:** ${run.url}
 - **When:** ${new Date(run.timestamp).toISOString()}
 - **Conditions:** ${context}
+- **Slowed down:** ${run.context.throttle === 'none' ? 'no' : describeThrottle(run.context.throttle)}${run.label ? `\n- **Run name:** ${run.label}` : ''}
 
 > _Real-session measurement, not a lab audit. Conditions above affect the numbers._
 
@@ -103,5 +106,7 @@ function numOrBlank(n: number | null | undefined): string {
   return n === null || n === undefined ? '' : String(n);
 }
 function csvCell(s: string): string {
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  // A page or a teammate can choose this text, and a spreadsheet would run it as a formula.
+  const safe = /^[=+@\t\r-]/.test(s) && Number.isNaN(Number(s)) ? `'${s}` : s;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }

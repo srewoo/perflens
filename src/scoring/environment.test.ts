@@ -37,4 +37,13 @@ describe('detectEnvironment', () => {
     const env = detectEnvironment({ url: 'https://qa.acme.com/', env: noHints, resources: [] });
     expect(env.signals.some((s) => /staging hostname/.test(s))).toBe(true);
   });
+
+  it('scores a company app on a private network, and treats every form of this machine alike', () => {
+    const at = (url: string): ReturnType<typeof detectEnvironment> => detectEnvironment({ url, env: env(), resources: [] });
+    expect(shouldSuppressScore(at('https://10.2.3.4/app'), false)).toBe(false);
+    expect(at('https://10.2.3.4/app').build).toBe('unknown');
+    for (const url of ['http://localhost:3000/', 'http://127.0.0.1/', 'http://[::1]:8080/']) {
+      expect(shouldSuppressScore(at(url), false)).toBe(true);
+    }
+  });
 });

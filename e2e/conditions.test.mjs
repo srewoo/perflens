@@ -20,6 +20,10 @@ describe('changing the conditions a page is measured under', () => {
     await act(s.popup, 'diagnostics');
     await act(s.popup, 'coverage');
     await s.popup.getByText('did not run').waitFor({ timeout: 20_000 });
+    // The stylesheet is 45 bytes. The copy from before the reload must not be added to it.
+    const report = await s.popup.locator('#app').innerText();
+    assert.match(report, /main\.css/);
+    if (/CSS only/.test(report)) assert.match(report, /of 45\s?B/);
     await shoot(s.popup, 'coverage');
     await act(s.popup, 'back');
     assert.equal(await attached(s), false);

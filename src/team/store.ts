@@ -1,6 +1,7 @@
 import { byteLength, trimToBudget } from '../history/policy';
 import type { PerfRun } from '../shared/types';
 import type { TeamBundle } from './bundle';
+import { redactUrl } from './redact';
 
 /**
  * Runs received from other people. Kept apart from your own history so that importing
@@ -59,6 +60,8 @@ export async function setShareName(name: string): Promise<void> {
   await chrome.storage.local.set({ [NAME_KEY]: name });
 }
 
+/** Shared runs arrive with credentials blanked, so blank them here too before matching. */
 function pageOf(url: string): string {
-  return url.split('#')[0] ?? url;
+  const page = redactUrl(url);
+  return page.split('#')[0] ?? page;
 }

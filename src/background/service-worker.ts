@@ -13,6 +13,10 @@ import { clearThrottling } from './throttle';
 
 watchGrants();
 
+// Content scripts share a process with the page and never need what is stored here,
+// which includes the user's own CrUX key.
+void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+
 chrome.tabs.onUpdated.addListener((tabId, info) => void onTabStatus(tabId, info.status));
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -44,13 +48,7 @@ function handle(msg: Request): Promise<Response> | null {
       return startColdRun(msg.tabId, msg.throttle ?? 'none', msg.label)
         .then((result) => ({ type: 'PERFLENS_COLD_STARTED', ...result }));
     case 'PERFLENS_COLD_STATE':
-      return getColdState(msg.tabId).then((state) => ({
-        type: 'PERFLENS_COLD_FLAG',
-        wasCold: !!state && !state.armed,
-        captured: !!state?.captured,
-        throttle: state?.throttle ?? 'none',
-        ...(state?.label ? { label: state.label } : {}),
-      }));
+      return getColdState(msg.tabId).then((cold) => ({ type: 'PERFLENS_COLD_FLAG', cold }));
     case 'PERFLENS_COVERAGE':
       return measureCoverage(msg.tabId)
         .then((outcome) => ({ type: 'PERFLENS_COVERAGE_RESULT', ...outcome }));

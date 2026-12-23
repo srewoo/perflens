@@ -5,6 +5,7 @@ import type { CoverageSummary } from '../../coverage/compute';
 import type { FrameScan } from '../../frames/scan';
 import type { HeaderFacts } from '../../scoring/categories';
 import type { CollectorSnapshot, HeaderInfo } from '../../shared/messages';
+import type { ColdState } from '../../shared/cold';
 import type { ThrottleProfile } from '../../shared/throttle';
 import type { CategoryScore, PerfRun } from '../../shared/types';
 import type { ExportActions } from '../export-actions';
@@ -28,17 +29,6 @@ export interface SurfaceOptions {
   readonly onNavigated?: (listener: () => void) => void;
 }
 
-/** What the tab's last Cold Run looked like, as the service worker remembers it. */
-export interface ColdState {
-  readonly wasCold: boolean;
-  /** The service worker already stored it, so the surface must not store it again. */
-  readonly captured: boolean;
-  readonly throttle: ThrottleProfile;
-  readonly label?: string;
-}
-
-export const NOT_COLD: ColdState = { wasCold: false, captured: false, throttle: 'none' };
-
 /** Everything a mounted surface remembers. One mutable object, owned by `mount.ts`. */
 export interface SurfaceState {
   tabId: number;
@@ -55,7 +45,7 @@ export interface SurfaceState {
   /** Why the last run was not stored, so an empty History can say so. */
   rejectReason: string | null;
   forced: boolean;
-  cold: ColdState;
+  cold: ColdState | null;
   accessibility: CategoryScore | null;
   a11yResult: A11yResult | null;
   access: AccessStatus;

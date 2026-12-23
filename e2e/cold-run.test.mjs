@@ -24,6 +24,15 @@ describe('a Cold Run', () => {
     await see(s.popup, 'v-test');
     await see(s.popup, 'Cold Run');
     await shoot(s.popup, 'history');
+    // Every surface re-reads once a second, and none of those readings is another run.
+    await act(s.popup, 'back');
+    await s.popup.waitForTimeout(2500);
+    const stored = await s.browser.worker.evaluate(async () =>
+      Object.entries(await chrome.storage.local.get(null))
+        .filter(([key]) => key.startsWith('perflens:runs:'))
+        .flatMap(([, runs]) => runs.map((r) => [r.runType, r.label])));
+    assert.deepEqual(stored, [['cold', 'v-test']]);
+    await act(s.popup, 'history');
     assert.deepEqual(s.errors, []);
   });
 

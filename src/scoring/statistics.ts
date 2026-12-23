@@ -8,8 +8,8 @@
  * self-consistent number that meant nothing outside PerfLens: there was no
  * population it referred to.
  *
- * This is the same log-normal CDF Lighthouse uses, so a PerfLens sub-score and a
- * Lighthouse sub-score for the same metric and value now agree. Each metric is
+ * This is the same log-normal CDF Lighthouse uses. The two tools still differ: PerfLens
+ * measures a real session and uses its own control points for INP. Each metric is
  * described by two points on the curve — `p10` (the value the 10th-percentile
  * fastest sites hit, which scores 0.9) and `median` (which scores 0.5) — both
  * derived from HTTP Archive data and baked in at build time. Nothing is fetched.

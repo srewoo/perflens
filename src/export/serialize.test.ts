@@ -28,6 +28,22 @@ describe('toCSV', () => {
     expect(row?.split(',')[6]).toBe('3.9'); // LCP_s column
   });
 
+  it('names the conditions, so a slowed-down run is never read as an ordinary one', () => {
+    const slowed = buildRun(snap, { id: 'r3', timestamp: 1, throttle: '3g-6x', label: 'before fix' });
+    const [header, row] = toCSV([slowed]).split('\n');
+    expect(header).toContain('conditions,cache,network,runName');
+    expect(row).toContain('"3G, CPU 6× slower"');
+    expect(row).toContain('before fix');
+    expect(toMarkdown(slowed)).toContain('**Slowed down:** 3G, CPU 6× slower');
+    expect(toMarkdown(slowed)).toContain('**Run name:** before fix');
+    expect(toMarkdown(run)).toContain('**Slowed down:** no');
+  });
+
+  it('does not let a run name act as a spreadsheet formula', () => {
+    const named = buildRun(snap, { id: 'r4', timestamp: 1, label: '=HYPERLINK("http://x")' });
+    expect(toCSV([named])).toContain(`"'=HYPERLINK(""http://x"")"`);
+  });
+
   it('quotes cells containing commas', () => {
     const weird = buildRun({ ...snap, url: 'https://x.com/a,b' }, { id: 'r2', timestamp: 1 });
     expect(toCSV([weird])).toContain('"https://x.com/a,b"');
@@ -41,5 +57,13 @@ describe('toMarkdown', () => {
     expect(md).toContain('Cache: unknown');
     expect(md).toContain('| Category | Score | Confidence |');
     expect(md).not.toMatch(/lighthouse/i); // R-M3
+  });
+
+  it('says nothing was measured, and does not blame a dev build for it', () => {
+    const empty = buildRun(
+      { ...snap, lcp: null, fcp: null, cls: null, inp: null, tbt: null },
+      { id: 'r5', timestamp: 1 },
+    );
+    expect(toMarkdown(empty)).toContain('nothing was measured');
   });
 });

@@ -39,6 +39,7 @@ export function head(over: Partial<HeadSignals> = {}): HeadSignals {
 
 /** A complete, healthy, fully-loaded hard-navigation snapshot. */
 export const HEALTHY_SNAPSHOT: CollectorSnapshot = {
+  visitId: 'visit-1',
   url: 'https://acme.com/', title: 'Acme', origin: 'https://acme.com',
   lcp: 2.4, fcp: 1.4, cls: 0.03, inp: 150, ttfb: 300, tbt: 120,
   navTiming: {

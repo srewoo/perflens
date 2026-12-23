@@ -3,13 +3,12 @@ import { sendToRuntime } from '../../shared/messages';
 import { describeThrottle, profileOf, type ThrottleProfile } from '../../shared/throttle';
 import { coldRunSetup, offlineResult, readColdChoice } from '../overlays';
 import { renderState } from '../render';
+import { readColdState } from './reading';
 import type { ActionMap, Surface } from './types';
 
-/**
- * The reload plus the service worker's settle delay, with headroom. A slower page is
- * picked up by the live refresh, which does not store anything until it has loaded.
- */
-const COLD_SETTLE_MS = 3500;
+const POLL_MS = 400;
+/** After this the page is shown as it stands, still marked as loading. */
+const GIVE_UP_MS = 90_000;
 const CLOCK_ICON = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.7" aria-hidden="true"><path d="M12 4v6l4 2" stroke-linecap="round"/><circle cx="12" cy="12" r="9"/></svg>';
 
 export function coldActions(s: Surface): ActionMap {
@@ -43,11 +42,24 @@ export function coldActions(s: Surface): ActionMap {
     if (res.type === 'PERFLENS_COLD_STARTED' && profile !== 'none' && !res.throttled) {
       return setup(throttleFailureMessage(res.reason));
     }
-    setTimeout(() => {
-      if (state.overlay !== 'cold') return;
-      state.overlay = null;
-      void s.load();
-    }, COLD_SETTLE_MS);
+    await showWhenDone();
+  }
+
+  /** A slowed-down page can take a minute, so wait for the reading and not for a clock. */
+  async function showWhenDone(): Promise<void> {
+    const deadline = Date.now() + GIVE_UP_MS;
+    let cold = await readColdState(state.tabId);
+    while (cold && cold.phase !== 'done' && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      if (state.overlay !== 'cold') return; // the user went back while it ran
+      cold = await readColdState(state.tabId);
+    }
+    if (state.overlay !== 'cold') return;
+    if (cold?.phase === 'done' && !cold.visit) {
+      return setup('The page went to another address before it could be measured. Start the Cold Run from the page it ends up on.');
+    }
+    state.overlay = null;
+    await s.load();
   }
 
   async function offline(): Promise<void> {

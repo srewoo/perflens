@@ -18,9 +18,13 @@ export function detectEnvironment(input: EnvInput): EnvironmentInfo {
   let dev = 0;
 
   const host = safeHost(input.url);
-  if (isPrivateHost(host)) {
+  if (isThisMachine(host)) {
     dev += 3;
     signals.push(`local host (${host})`);
+  } else if (isPrivateNetwork(host)) {
+    // Company tools run in production on these addresses, so this alone proves nothing.
+    dev += 1;
+    signals.push(`private network address (${host})`);
   } else if (/(^|[.-])(dev|staging|stage|qa|uat|test|preview|sandbox)([.-]|$)/i.test(host)) {
     dev += 2;
     signals.push('dev/staging hostname');
@@ -49,7 +53,7 @@ export function detectEnvironment(input: EnvInput): EnvironmentInfo {
   let confidence: Confidence;
   if (dev >= 3) {
     build = 'development';
-    confidence = isPrivateHost(host) || input.env.hmr ? 'high' : 'medium';
+    confidence = isThisMachine(host) || input.env.hmr ? 'high' : 'medium';
   } else if (dev >= 1) {
     build = 'unknown';
     confidence = 'low';
@@ -78,13 +82,18 @@ function safeHost(url: string): string {
   }
 }
 
-function isPrivateHost(host: string): boolean {
+function isThisMachine(host: string): boolean {
   return (
     host === 'localhost' ||
     host === '127.0.0.1' ||
-    host === '::1' ||
+    host === '[::1]' ||
+    host.endsWith('.localhost')
+  );
+}
+
+function isPrivateNetwork(host: string): boolean {
+  return (
     host.endsWith('.local') ||
-    host.endsWith('.localhost') ||
     /^10\./.test(host) ||
     /^192\.168\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host)

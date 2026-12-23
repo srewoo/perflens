@@ -17,6 +17,8 @@ const INPUT_CAUSES_ROUTE_MS = 5000;
  * the view it was made on, so INP and CLS start there.
  */
 export class MeasurementWindow {
+  /** Identifies this view: a new one for each load, route change or restore. */
+  visitId = newVisitId();
   origin = 0;
   openedAt = 0;
   softNav = false;
@@ -25,6 +27,7 @@ export class MeasurementWindow {
   /** A paint entry was thrown away because the tab was backgrounded. */
   paintHidden = false;
   route = initialRoute();
+  private query = queryOf(location.href);
   /**
    * When the page first became hidden in this window, or Infinity while it has
    * stayed visible. Paint entries at or after it are discarded.
@@ -89,10 +92,11 @@ export class MeasurementWindow {
    * injected in a browser that does not report soft navigations.
    */
   syncRoute(): void {
-    this.routeChanged(location.href, false);
+    this.routeChanged(location.href, 'unknown');
   }
 
   private open(next: { origin: number; openedAt: number; softNav: boolean }): void {
+    this.visitId = newVisitId();
     this.origin = next.origin;
     this.openedAt = next.openedAt;
     this.softNav = next.softNav;
@@ -103,15 +107,21 @@ export class MeasurementWindow {
     for (const reset of this.onOpen) reset();
   }
 
-  private routeChanged(url: string, replaced: boolean): void {
+  private routeChanged(url: string, kind: string): void {
     const next = routeKey(url);
+    const query = queryOf(url);
+    const newQuery = query !== this.query;
+    this.query = query;
     // Routers call replaceState freely to sync query state, scroll position and
-    // analytics params; restarting on those would reset CLS every few hundred ms.
-    if (next === this.route) return;
+    // analytics params; restarting on those would reset CLS every few hundred ms. A new
+    // history entry is different: `?page=2` or `/watch?v=` is a view the user can go
+    // back to.
+    const newEntry = kind === 'push' || kind === 'traverse';
+    if (next === this.route && !(newEntry && newQuery)) return;
     this.route = next;
     // An address rewritten while the document is still loading is part of that load,
     // not a second navigation.
-    if (replaced && document.readyState !== 'complete') return;
+    if (kind === 'replace' && document.readyState !== 'complete') return;
     const now = performance.now();
     const caused = now - this.lastInputAt <= INPUT_CAUSES_ROUTE_MS;
     this.open({ origin: caused ? this.lastInputAt : now, openedAt: now, softNav: true });
@@ -128,10 +138,10 @@ export class MeasurementWindow {
     const navigation = (window as { navigation?: EventTarget }).navigation;
     navigation?.addEventListener('currententrychange', (e) => {
       const kind = (e as Event & { navigationType?: string | null }).navigationType;
-      this.routeChanged(location.href, kind === 'replace');
+      this.routeChanged(location.href, kind ?? 'unknown');
     });
-    window.addEventListener('popstate', () => this.routeChanged(location.href, false));
-    window.addEventListener('hashchange', () => this.routeChanged(location.href, false));
+    window.addEventListener('popstate', () => this.routeChanged(location.href, 'traverse'));
+    window.addEventListener('hashchange', () => this.routeChanged(location.href, 'unknown'));
   }
 
   private watchVisibility(): void {
@@ -194,7 +204,8 @@ function earliestHidden(): number {
  *
  * Path routers change the path and hash routers change `#/…` or `#!…`; both are real
  * route changes. Query params are where routers put filter state and analytics tags,
- * and a plain `#section` is an in-page scroll. Neither is a navigation.
+ * and a plain `#section` is an in-page scroll. Neither is a navigation on its own; see
+ * `routeChanged` for when a query string is.
  */
 export function routeKey(url: string): string {
   try {
@@ -203,4 +214,18 @@ export function routeKey(url: string): string {
   } catch {
     return url;
   }
+}
+
+function queryOf(url: string): string {
+  try {
+    return new URL(url).search;
+  } catch {
+    return '';
+  }
+}
+
+/** `crypto.randomUUID` is missing on plain-http pages, so this does not use it. */
+function newVisitId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }

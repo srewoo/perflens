@@ -80,7 +80,10 @@ function read(key: BudgetKey, run: PerfRun): Reading {
     case 'score': return { value: run.score };
     case 'errors': return errorCount(run);
     case 'requests':
-      return { value: run.resources?.rollups.reduce((sum, r) => sum + r.count, 0) ?? null };
+      return {
+        value: run.resources?.rollups.reduce((sum, r) => sum + r.count, 0) ?? null,
+        atLeast: run.resources?.truncated ?? false,
+      };
     case 'totalKB':
       return run.resources
         ? { value: kb(run.resources.pageWeightBytes), atLeast: run.resources.pageWeightLowerBound }
@@ -91,7 +94,7 @@ function read(key: BudgetKey, run: PerfRun): Reading {
       return run.resources
         ? {
             value: kb(run.resources.thirdParty.transferBytes),
-            atLeast: run.resources.thirdParty.hasBlindSpot,
+            atLeast: run.resources.thirdParty.hasBlindSpot || run.resources.truncated === true,
           }
         : { value: null };
     default: return { value: run.metrics[key satisfies MetricId].value };
@@ -101,7 +104,7 @@ function read(key: BudgetKey, run: PerfRun): Reading {
 function weightOf(run: PerfRun, category: ResourceCategory): Reading {
   if (!run.resources) return { value: null };
   const rollup = run.resources.rollups.find((r) => r.category === category);
-  return { value: kb(rollup?.transferBytes ?? 0), atLeast: rollup?.hasBlindSpot ?? false };
+  return { value: kb(rollup?.transferBytes ?? 0), atLeast: (rollup?.hasBlindSpot ?? false) || run.resources.truncated === true };
 }
 
 function errorCount(run: PerfRun): Reading {

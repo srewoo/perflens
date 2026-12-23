@@ -122,6 +122,19 @@ describe('History Store (chrome.storage.local persistence)', () => {
     expect(savedRunsWithoutHash).toHaveLength(1);
   });
 
+  it('keeps one entry for a view however often it is read, and keeps it a Cold Run', async () => {
+    const cold: PerfRun = { ...sampleRun, runType: 'cold', score: 80 };
+    await saveRun(cold);
+    expect((await saveRun({ ...cold, timestamp: cold.timestamp + 1000 })).stored).toBe(false);
+    await saveRun({ ...cold, timestamp: cold.timestamp + 2000, score: 86 });
+    expect((await getRuns(cold.url)).map((r) => r.score)).toEqual([86]);
+
+    // A surface opened later no longer knows the view was a Cold Run.
+    const passive: PerfRun = { ...cold, runType: 'warm', timestamp: cold.timestamp + 5000 };
+    expect((await saveRun(passive)).stored).toBe(false);
+    expect((await getRuns(cold.url))[0]?.runType).toBe('cold');
+  });
+
   it('saves multiple runs newest first', async () => {
     await saveRun(sampleRun);
 

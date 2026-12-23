@@ -67,7 +67,7 @@ export function a11yResults(result: A11yResult): string {
     ? `<div class="state"><div class="st g-good">No violations found</div><div class="sd">axe-core found no accessibility issues on this page.</div></div>`
     : sections;
   return shell(`Accessibility · ${category.score}/100`, `
-    <p class="ov-note">Run tagged <code>a11y-scanned</code>. INP for this run is excluded from regression comparison — the scan perturbs the main thread.</p>
+    <p class="ov-note">Run tagged <code>a11y-scanned</code>. The scan keeps the page busy, so INP from this run is left out when History looks for regressions.</p>
     ${clean}
   `);
 }

@@ -150,3 +150,18 @@ describe('resources after a route change', () => {
     expect(collector.snapshot().resources).toMatchObject([{ startTime: 68, ttfbMs: 10, delivery: 'network' }]);
   });
 });
+
+describe('query strings', () => {
+  it('treats a new history entry as a new view, and a rewritten address as the same one', () => {
+    const collector = new Collector();
+    const first = collector.snapshot().visitId;
+    history.replaceState({}, '', '/?sort=price');
+    navigation.dispatchEvent(Object.assign(new Event('currententrychange'), { navigationType: 'replace' }));
+    expect(collector.snapshot()).toMatchObject({ softNav: false, visitId: first });
+
+    routeTo('/?page=2');
+    const second = collector.snapshot();
+    expect(second.softNav).toBe(true);
+    expect(second.visitId).not.toBe(first);
+  });
+});

@@ -78,7 +78,7 @@ describe('cold runs', () => {
   it('labels the reading cold for as long as the tab stays the cold one', async () => {
     // The flag is read, never consumed: a long-lived surface (panel, pop-out)
     // must keep labelling post-reload readings `cold` across re-reads.
-    mock.cold = { wasCold: true, captured: false };
+    mock.cold = { phase: 'done', captured: false, visit: 'visit-1' };
     mount();
     await settle();
     expect(storedRuns()[0]?.runType).toBe('cold');
@@ -86,11 +86,26 @@ describe('cold runs', () => {
     // Re-read the same tab — still cold, not silently downgraded to warm.
     root.querySelector<HTMLElement>('[data-action="refresh"]')?.click();
     await settle();
-    expect(storedRuns().every((r) => r.runType === 'cold')).toBe(true);
+    expect(storedRuns().map((r) => r.runType)).toEqual(['cold']); // one view, one entry
+  });
+
+  it('leaves saving to the service worker while the page settles', async () => {
+    mock.cold = { phase: 'settling', captured: false, throttle: 'slow-4g-4x' };
+    mount();
+    await settle();
+    expect(storedRuns()).toHaveLength(0);
+    expect(root.textContent).toContain('throttled');
+  });
+
+  it('does not call a route opened after the Cold Run cold', async () => {
+    mock.cold = { phase: 'done', captured: true, visit: 'an-earlier-view', throttle: 'slow-4g-4x' };
+    mount();
+    await settle();
+    expect(storedRuns().map((r) => [r.runType, r.context.throttle])).toEqual([['warm', 'none']]);
   });
 
   it('does not double-store a cold run the service worker already captured', async () => {
-    mock.cold = { wasCold: true, captured: true };
+    mock.cold = { phase: 'done', captured: true, visit: 'visit-1' };
     mount();
     await settle();
     expect(storedRuns()).toHaveLength(0); // the SW's auto-capture owns this one
@@ -110,6 +125,7 @@ describe('cold runs', () => {
   });
 
   it('asks the service worker to start an un-throttled cold run', async () => {
+    mock.cold = { phase: 'loading', captured: false, before: 'visit-1' };
     mount();
     await settle();
     root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
@@ -123,6 +139,7 @@ describe('cold runs', () => {
   });
 
   it('passes the chosen throttling profile through to the service worker', async () => {
+    mock.cold = { phase: 'loading', captured: false, before: 'visit-1' };
     // Chrome forbids `debugger` as an optional permission, so there is no
     // permission request to make: the profile the user picks *is* the consent, and
     // nothing attaches unless they pick a throttled one.
@@ -138,6 +155,35 @@ describe('cold runs', () => {
     expect(mock.runtimeMessages.find((m) => m.type === 'PERFLENS_COLD_RUN'))
       .toMatchObject({ throttle: 'slow-4g-4x' });
     expect(root.textContent).toContain('Starting Cold Run');
+  });
+
+  it('waits for a slow page, then shows the reading as slowed down', async () => {
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
+    await settle();
+    mock.cold = { phase: 'loading', captured: false, before: 'visit-1', throttle: '3g-6x' };
+    vi.useFakeTimers();
+    root.querySelector<HTMLElement>('[data-action="cold-start"]')?.click();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(root.textContent).toContain('Starting Cold Run');
+
+    mock.snapshot = { ...mock.snapshot, visitId: 'visit-2' };
+    mock.cold = { phase: 'done', captured: true, visit: 'visit-2', throttle: '3g-6x' };
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    expect(root.textContent).toContain('throttled');
+  });
+
+  it('says so when the page moved on before it could be measured', async () => {
+    mount();
+    await settle();
+    root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
+    await settle();
+    mock.cold = { phase: 'done', captured: false };
+    root.querySelector<HTMLElement>('[data-action="cold-start"]')?.click();
+    await settle();
+    expect(root.textContent).toContain('went to another address');
   });
 
   it('warns about the debugger banner before the user commits', async () => {

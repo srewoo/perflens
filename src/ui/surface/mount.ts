@@ -14,7 +14,7 @@ import { createPainter } from './painter';
 import { createReading, type LoadOutcome } from './reading';
 import { settingsActions } from './settings-actions';
 import {
-  NOT_COLD, type ActionMap, type Surface, type SurfaceOptions, type SurfaceState,
+  type ActionMap, type Surface, type SurfaceOptions, type SurfaceState,
 } from './types';
 import { surfaceHtml, tabHost } from './view';
 
@@ -156,7 +156,7 @@ function blockedScreen(outcome: Exclude<LoadOutcome, 'ok'>, state: SurfaceState)
 function initialState(): SurfaceState {
   return {
     tabId: -1, origin: '', url: '', run: null, snapshot: null, headers: {}, history: [],
-    teamRuns: [], delta: null, rejectReason: null, forced: false, cold: NOT_COLD,
+    teamRuns: [], delta: null, rejectReason: null, forced: false, cold: null,
     accessibility: null, a11yResult: null, access: { site: false, all: false },
     budgets: { everywhere: {}, sites: {} }, coverage: null, frames: null, diagnosticsNote: null,
     overlay: null, tab: 'overview', filter: NO_FILTER, showAll: false, refreshing: false,

@@ -3,6 +3,7 @@ import type { CollectorSnapshot } from './snapshot';
 import type { CoverageSummary } from '../coverage/compute';
 import type { OfflineOutcome } from '../background/offline-check';
 import type { AttachFailure } from '../background/throttle';
+import type { ColdState } from './cold';
 import type { ThrottleProfile } from './throttle';
 
 export type * from './snapshot';
@@ -63,9 +64,8 @@ export type Request =
   /** Reload the tab with no network, report what happened, then restore it. */
   | { readonly type: 'PERFLENS_OFFLINE'; readonly tabId: number }
   /**
-   * Read the cold state of a tab *without* consuming it — the flag lives until
-   * the tab navigates again, so a long-lived surface (DevTools panel, pop-out
-   * window) still labels post-reload readings `cold`.
+   * Read the cold state of a tab *without* consuming it, so every open surface labels
+   * its readings the same way.
    */
   | { readonly type: 'PERFLENS_COLD_STATE'; readonly tabId: number };
 
@@ -82,18 +82,8 @@ export type Response =
     }
   | {
       readonly type: 'PERFLENS_COLD_FLAG';
-      readonly wasCold: boolean;
-      /** The service worker already stored this cold run (auto-capture, F8). */
-      readonly captured: boolean;
-      /**
-       * Throttling profile the cold reload ran under. The surface needs it so a
-       * reading it takes itself records the same conditions the service worker's
-       * auto-capture would have — otherwise two readings of one reload would
-       * disagree about whether they were throttled, and the comparability gate
-       * would refuse to compare a run with itself.
-       */
-      readonly throttle: ThrottleProfile;
-      readonly label?: string;
+      /** Carries the conditions, so a surface's own reading records the same ones. */
+      readonly cold: ColdState | null;
     }
   | ({ readonly type: 'PERFLENS_OFFLINE_RESULT' } & OfflineOutcome)
   | {

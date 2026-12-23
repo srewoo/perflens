@@ -15,6 +15,14 @@ describe('a reading', () => {
     assert.doesNotMatch(body, /joined this page after it loaded/);
   });
 
+  it('counts a quick click as an interaction', async () => {
+    await see(s.popup, 'no interaction yet');
+    await s.page.bringToFront();
+    await s.page.locator('h1').click(); // nothing listens, so this takes a few milliseconds
+    await s.popup.bringToFront();
+    await s.popup.getByText('no interaction yet').first().waitFor({ state: 'detached' });
+  });
+
   it('shows the uncaught error and measures the cross-origin iframe', async () => {
     await act(s.popup, 'diagnostics');
     await shoot(s.popup, 'diagnostics');

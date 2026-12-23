@@ -12,7 +12,7 @@ import { vi } from 'vitest';
  *
  * Fidelity notes, because a harness that lies makes the differential worthless:
  *  - `durationThreshold` is honoured. Chrome filters `event` entries below it
- *    before they reach the observer, and web-vitals depends on that: it runs one
+ *    before they reach the observer, at 104ms unless told otherwise, and web-vitals depends on that: it runs one
  *    observer at threshold 40 for INP candidates and another at 0 to count
  *    interactions. A harness that delivered everything to both would silently
  *    change the algorithm under test.
@@ -120,7 +120,7 @@ export function installPerfEnv(
     private readonly reg: Registered;
 
     constructor(cb: (list: { getEntries: () => FakeEntry[] }) => void) {
-      this.reg = { types: new Set(), cb, durationThreshold: 0, disconnected: false };
+      this.reg = { types: new Set(), cb, durationThreshold: 104, disconnected: false };
       observers.push(this.reg);
     }
 

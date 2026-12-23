@@ -65,13 +65,17 @@ export async function checkOffline(tabId: number): Promise<OfflineOutcome> {
 async function goOffline(session: Session): Promise<void> {
   const send = (method: string, params: object = {}): Promise<object> =>
     chrome.debugger.sendCommand(session, method, params) as Promise<object>;
-  await send('Network.enable');
-  await send('Network.emulateNetworkConditions', NO_NETWORK);
-  await send('Target.setAutoAttach', {
-    autoAttach: true, waitForDebuggerOnStart: true, flatten: true,
-  });
-  // Children wait for this, so none of them gets a request out before it is offline.
-  if (session.sessionId) await send('Runtime.runIfWaitingForDebugger');
+  try {
+    await send('Network.enable');
+    await send('Network.emulateNetworkConditions', NO_NETWORK);
+    await send('Target.setAutoAttach', {
+      autoAttach: true, waitForDebuggerOnStart: true, flatten: true,
+    });
+  } finally {
+    // Children wait for this, so none of them gets a request out before it is offline.
+    // One that refused a command must not stay paused either.
+    if (session.sessionId) await send('Runtime.runIfWaitingForDebugger');
+  }
 }
 
 /** Detaching ends the emulation. The reload replaces whatever the offline page showed. */

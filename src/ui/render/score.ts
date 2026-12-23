@@ -11,7 +11,8 @@ const METRIC_LABEL: Record<string, string> = {
 export function scoreBlock(run: PerfRun, delta?: number): string {
   if (run.score === null) {
     return `<div class="scorewrap"><div class="scoremeta"><div class="k">PerfLens Score</div>
-      <div class="verdict g-warn">Dev build — score not meaningful</div>
+      <div class="verdict g-warn">${run.environment.build === 'development'
+        ? 'Dev build — score not meaningful' : 'Nothing measured yet'}</div>
       <button class="how" data-action="how" type="button">Why?</button></div></div>`;
   }
   const loading = run.tags.includes('loading');

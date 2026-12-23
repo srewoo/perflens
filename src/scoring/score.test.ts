@@ -63,24 +63,32 @@ describe('metricScore — log-normal calibration', () => {
 
 describe('computePerformanceScore', () => {
   it('scores 90 — not 100 — when every metric sits exactly at the good band edge', () => {
-    const r = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 200, FCP: 1.8 });
+    const r = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 150, FCP: 1.8 });
     expect(r.score).toBe(90);
     expect(r.grade).toBe('good');
     expect(r.provisional).toBe(false);
   });
 
   it('scores an all-median page at 50', () => {
-    const r = computePerformanceScore({ LCP: 4.0, INP: 500, CLS: 0.25, TBT: 1200, FCP: 3.0 });
+    const r = computePerformanceScore({ LCP: 4.0, INP: 500, CLS: 0.25, TBT: 350, FCP: 3.0 });
     expect(r.score).toBe(50);
     expect(r.grade).toBe('average');
   });
 
-  it('scores responsiveness once: TBT is ignored as soon as there is an INP', () => {
-    const calm = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 0, FCP: 1.8 });
-    const busy = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 5000, FCP: 1.8 });
-    expect(busy.score).toBe(calm.score);
-    expect(busy.weights).not.toHaveProperty('TBT');
-    expect(Object.values(busy.weights).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
+  it('scores responsiveness once, as the worse of INP and TBT', () => {
+    const rest = { LCP: 2.5, CLS: 0.1, FCP: 1.8 };
+    const slowClick = computePerformanceScore({ ...rest, INP: 500, TBT: 0 });
+    expect(slowClick.weights).not.toHaveProperty('TBT');
+    expect(slowClick.weights['INP']).toBe(0.3);
+    expect(Object.values(slowClick.weights).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
+  });
+
+  it('does not let one quick click hide a page that was blocked while loading', () => {
+    const rest = { LCP: 2.5, CLS: 0.1, FCP: 1.8, TBT: 5000 };
+    const before = computePerformanceScore(rest);
+    const after = computePerformanceScore({ ...rest, INP: 16 });
+    expect(after.score).toBe(before.score);
+    expect(after.provisional).toBe(false);
   });
 
   it('gives TBT the responsiveness weight while INP is absent', () => {

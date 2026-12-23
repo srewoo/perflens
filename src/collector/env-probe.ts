@@ -53,8 +53,11 @@ function detect(): EnvHints {
   if (w['__gatsby']) frameworks.push('Gatsby');
 
   // Dev-mode hooks — presence suggests an unminified/instrumented build.
-  const reactHook = w['__REACT_DEVTOOLS_GLOBAL_HOOK__'] as { renderers?: Map<unknown, unknown> } | undefined;
-  if (reactHook?.renderers && reactHook.renderers.size > 0) devGlobals.push('react-renderers');
+  const reactHook = w['__REACT_DEVTOOLS_GLOBAL_HOOK__'] as { renderers?: Map<unknown, { bundleType?: number }> } | undefined;
+  // With React DevTools installed, production React registers here too. `bundleType` is 1
+  // only for the development build.
+  const renderers = reactHook?.renderers instanceof Map ? [...reactHook.renderers.values()] : [];
+  if (renderers.some((r) => r?.bundleType === 1)) devGlobals.push('react-renderers');
   if (w['__vite_plugin_react_preamble_installed__']) devGlobals.push('vite-react-preamble');
 
   // HMR / dev-server client scripts.

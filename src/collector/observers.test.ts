@@ -87,6 +87,7 @@ describe('Collector Core & Observers', () => {
   });
 
   it('initializes collectors, registers observers, and takes a complete snapshot', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(5000);
     const collector = new Collector();
 
     const paintObserver = observersCreated.find((o) => o.type === 'paint');
@@ -493,6 +494,7 @@ describe('Collector Core & Observers', () => {
       const collector = new Collector();
       const longtask = observersCreated.find((o) => o.type === 'longtask');
       if (!longtask) throw new Error('no longtask observer registered');
+      vi.spyOn(performance, 'now').mockReturnValue(30_000);
       // Two in-window tasks (60ms blocking total), then 5000 post-load ones that
       // TBT must ignore anyway — and which must not evict the two that count.
       longtask.callback({ getEntries: () => [{ startTime: 100, duration: 80 }] });
@@ -502,6 +504,29 @@ describe('Collector Core & Observers', () => {
       }
       // loadEventEnd is 1000 in the mock nav entry: 30 + 30 = 60ms.
       expect(collector.snapshot().tbt).toBe(60);
+    });
+
+    it('counts blocking just after load, and says nothing until that has passed', () => {
+      const collector = new Collector();
+      observersCreated.find((o) => o.type === 'longtask')
+        ?.callback({ getEntries: () => [{ startTime: 1500, duration: 250 }] });
+      const now = vi.spyOn(performance, 'now').mockReturnValue(2900);
+      expect(collector.snapshot().tbt).toBeNull();
+      now.mockReturnValue(3100);
+      expect(collector.snapshot().tbt).toBe(200);
+    });
+
+    it('does not walk the page again on every reading', () => {
+      const collector = new Collector();
+      const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+      collector.snapshot();
+      const walk = vi.spyOn(document, 'querySelectorAll');
+      now.mockReturnValue(6000);
+      collector.snapshot();
+      expect(walk).not.toHaveBeenCalled();
+      now.mockReturnValue(16_000);
+      collector.snapshot();
+      expect(walk).toHaveBeenCalled();
     });
   });
 

@@ -14,7 +14,7 @@ export interface ScoreResult {
   /** 0–100, rounded. */
   readonly score: number;
   readonly grade: Grade;
-  /** True when INP was absent, so TBT stood in for it. */
+  /** True when there was no interaction, so only TBT speaks for responsiveness. */
   readonly provisional: boolean;
   /**
    * False when not one metric was recorded, so `score` carries no information.
@@ -48,9 +48,10 @@ export function metricScore(id: ScoredMetricId, value: number, opts: ScoreOption
 /**
  * Overall Performance score.
  *
- * Responsiveness has one slot. INP fills it when there was an interaction to measure;
- * until then TBT stands in and the score is provisional. Scoring both would count the
- * same busy main thread twice. Other missing metrics hand their weight to the rest.
+ * Responsiveness has one slot, because scoring INP and TBT both would count the same busy
+ * main thread twice. The worse of the two fills it, so one quick click cannot hide a page
+ * that was blocked while it loaded. Without an INP the score is provisional. Other missing
+ * metrics hand their weight to the rest.
  */
 export function computePerformanceScore(
   values: MetricValues, opts: ScoreOptions = {},
@@ -59,7 +60,8 @@ export function computePerformanceScore(
     (id) => typeof values[id] === 'number' && Number.isFinite(values[id]),
   );
   const provisional = !measured.includes('INP');
-  const present = provisional ? measured : measured.filter((id) => id !== 'TBT');
+  const better = betterResponsiveness(values, opts);
+  const present = measured.filter((id) => id !== better);
   if (present.length === 0) {
     return {
       score: 0, grade: 'poor', provisional: true, measured: false, breakdown: {}, weights: {},
@@ -80,6 +82,13 @@ export function computePerformanceScore(
 
   const score = clamp(Math.round(weighted), 0, 100);
   return { score, grade: gradeFor(score), provisional, measured: true, breakdown, weights };
+}
+
+/** Whichever of INP and TBT scored higher, when there are both. INP is kept on a tie. */
+function betterResponsiveness(values: MetricValues, opts: ScoreOptions): ScoredMetricId | null {
+  const { INP: inp, TBT: tbt } = values;
+  if (typeof inp !== 'number' || typeof tbt !== 'number') return null;
+  return metricScore('TBT', tbt, opts) < metricScore('INP', inp, opts) ? 'INP' : 'TBT';
 }
 
 function clamp(n: number, lo: number, hi: number): number {

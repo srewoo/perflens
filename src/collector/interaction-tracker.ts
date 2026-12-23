@@ -7,6 +7,11 @@ import type { MeasurementWindow } from './measurement-window';
 import { safeObserve } from './observe';
 import type { LcpElement } from '../shared/types';
 
+/** The lowest threshold Chrome accepts. Left out, it hides everything under 104 ms. */
+const DURATION_THRESHOLD_MS = 16;
+/** Reported for an interaction too quick to have an entry, as web-vitals does. */
+const TOO_QUICK_MS = 8;
+
 type Timing = InteractionTimingLike & {
   readonly duration: number;
   readonly target: LcpElement | null;
@@ -33,19 +38,27 @@ export class InteractionTracker {
    */
   private highestId = 0;
 
+  /** Chrome's own interaction total when this window opened. */
+  private countAtOpen = 0;
+
   constructor(private readonly window_: MeasurementWindow) {
     window_.whenOpened(() => this.reset());
-    safeObserve('event', (entries) => {
+    const record = (entries: PerformanceEntry[]): void => {
       for (const entry of entries as InteractionTiming[]) this.add(entry);
       this.prune();
-    });
+    };
+    safeObserve('event', record, { durationThreshold: DURATION_THRESHOLD_MS });
+    // Kept by the browser whatever its duration, so a late start still sees one.
+    safeObserve('first-input', record);
   }
 
   read(): { value: number | null; count: number } {
     const entries = [...this.timing].map(([interactionId, t]) => ({
       interactionId, duration: t.duration,
     }));
-    return computeInp(entries, this.count);
+    const count = Math.max(this.count, browserCount() - this.countAtOpen);
+    if (entries.length === 0 && count > 0) return { value: TOO_QUICK_MS, count };
+    return computeInp(entries, count);
   }
 
   /**
@@ -99,5 +112,11 @@ export class InteractionTracker {
     this.timing.clear();
     this.count = 0;
     this.highestId = 0;
+    this.countAtOpen = browserCount();
   }
+}
+
+/** Every interaction since the document opened, including ones with no entry. */
+function browserCount(): number {
+  return (performance as Performance & { interactionCount?: number }).interactionCount ?? 0;
 }

@@ -13,11 +13,17 @@ const MAX_RESOURCES = 1500;
 /** Subresource requests belonging to the current window. */
 export class ResourceLog {
   private readonly seen: PerformanceResourceTiming[] = [];
+  /** Some requests were never seen, so totals are a minimum. */
+  truncated = false;
 
   constructor(private readonly window_: MeasurementWindow) {
-    safeObserve('resource', (entries) => {
+    safeObserve('resource', (entries, dropped) => {
+      if (dropped > 0) this.truncated = true;
       for (const entry of entries) {
-        if (this.seen.length >= MAX_RESOURCES) return;
+        if (this.seen.length >= MAX_RESOURCES) {
+          this.truncated = true;
+          return;
+        }
         this.seen.push(entry as PerformanceResourceTiming);
       }
     });

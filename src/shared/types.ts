@@ -189,6 +189,8 @@ export interface ResourceAnalysis {
   /** True when cross-origin blind spots mean the real weight is higher (≥). */
   readonly pageWeightLowerBound: boolean;
   readonly blindSpotCount: number;
+  /** Requests are missing because the browser's buffer was full. */
+  readonly truncated?: boolean;
   readonly issues: readonly ResourceIssue[];
 }
 

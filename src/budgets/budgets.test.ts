@@ -41,6 +41,13 @@ describe('evaluateBudget', () => {
     expect(status({ scriptKB: 200 }, run)).toBe('fail');
   });
 
+  it('does not pass a request or weight budget when requests are missing from the list', () => {
+    const run = page({ resources: [script()], resourcesTruncated: true });
+    expect(status({ requests: 50 }, run)).toBe('unknown');
+    expect(status({ totalKB: 5000 }, run)).toBe('unknown');
+    expect(status({ requests: 0 }, run)).toBe('fail');
+  });
+
   it('counts script errors but not failed images', () => {
     const errors = [
       { kind: 'error' as const, message: 'x', source: '', line: null, atMs: 1 },

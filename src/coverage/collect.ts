@@ -38,7 +38,13 @@ export async function startCoverage(client: ProtocolClient): Promise<CoverageSes
     const { header } = params as { header: StyleSheetHeader };
     sheets.set(header.styleSheetId, header);
   });
+  // Chrome never reports the old page's sheets as removed, and would count each one a
+  // second time, wholly unused, beside the copy the reload brings.
+  client.on('Page.frameNavigated', (params) => {
+    if (!(params as { frame: { parentId?: string } }).frame.parentId) sheets.clear();
+  });
   const scripts = await startScripts(client);
+  await client.send('Page.enable');
   await client.send('DOM.enable');
   await client.send('CSS.enable');
   await client.send('CSS.startRuleUsageTracking');

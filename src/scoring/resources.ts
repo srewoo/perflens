@@ -16,6 +16,8 @@ import type {
 export interface ResourceContext {
   readonly head?: HeadSignals;
   readonly redirectHops?: Readonly<Record<string, number>>;
+  /** Requests are missing from the list, so every total is a minimum. */
+  readonly truncated?: boolean;
 }
 
 /**
@@ -74,7 +76,8 @@ export function analyzeResources(
     rollups,
     thirdParty: freeze(thirdParty),
     pageWeightBytes: pageWeight,
-    pageWeightLowerBound: blindSpots > 0,
+    pageWeightLowerBound: blindSpots > 0 || context.truncated === true,
+    ...(context.truncated ? { truncated: true } : {}),
     blindSpotCount: blindSpots,
     issues: deriveIssues(resources, context),
   };

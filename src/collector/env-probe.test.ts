@@ -49,4 +49,26 @@ describe('MAIN-world Environment & Build Probe', () => {
       deprecations: [],
     });
   });
+
+  it('does not call production React a dev build because React DevTools is installed', async () => {
+    const hints = async (bundleType: number): Promise<{ devGlobals: string[] }> => {
+      (window as unknown as Record<string, unknown>).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+        renderers: new Map([[1, { bundleType }]]),
+      };
+      const posted = new Promise<{ devGlobals: string[] }>((resolve) => {
+        const handler = (e: MessageEvent): void => {
+          if (e.data?.source !== 'perflens-env') return;
+          window.removeEventListener('message', handler);
+          resolve(e.data.hints);
+        };
+        window.addEventListener('message', handler);
+      });
+      delete (window as unknown as Record<symbol, unknown>)[Symbol.for('perflens.probe')];
+      vi.resetModules();
+      await import('./env-probe');
+      return posted;
+    };
+    expect((await hints(0)).devGlobals).toEqual([]);
+    expect((await hints(1)).devGlobals).toEqual(['react-renderers']);
+  });
 });

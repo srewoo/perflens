@@ -23,11 +23,17 @@ export const MEANINGFUL_SCORE_DELTA = 3;
  * runs are only kept once non-provisional, and only when they say something new:
  * without this, every popup open writes a near-identical row and the 20-run
  * window fills with duplicates instead of real baselines (R-H1).
+ *
+ * `last` is the stored reading of the same view when there is one, which this run then
+ * replaces, and otherwise the newest run.
  */
 export function shouldStore(run: PerfRun, last?: PerfRun): boolean {
   if (run.score === null) return false;
   if (run.tags.includes('loading')) return false;
-  if (run.runType === 'cold') return true;
+  // The surface no longer knows this view was a Cold Run. Keep what was measured then.
+  if (last?.id === run.id && last.runType !== run.runType) return false;
+  // A view already stored is rewritten only when it has something new to say.
+  if (run.runType === 'cold') return last?.id !== run.id || !isDuplicateOf(run, last);
   if (run.provisional) return false;
   return !isDuplicateOf(run, last);
 }
@@ -112,9 +118,24 @@ export function trimToBudget(run: PerfRun): PerfRun {
   return trimmed;
 }
 
-export function pushCapped(list: readonly PerfRun[], run: PerfRun): PerfRun[] {
-  return [run, ...list].slice(0, MAX_RUNS_PER_URL);
+/**
+ * Drop runs over the cap, newest first in and out. Browsing must not push out a baseline
+ * somebody took on purpose, so unnamed passive readings go before anything else.
+ */
+export function capRuns(newestFirst: readonly PerfRun[]): PerfRun[] {
+  const kept = [...newestFirst];
+  while (kept.length > MAX_RUNS_PER_URL) {
+    const passive = kept.map((r) => r.runType === 'warm' && !r.label).lastIndexOf(true);
+    // Never the run just added, or a full list of baselines would refuse new readings.
+    kept.splice(passive > 0 ? passive : kept.length - 1, 1);
+  }
+  return kept;
 }
+
+/** Changes smaller than these are noise, however large they are as a percentage. */
+const SMALLEST_CHANGE: Readonly<Partial<Record<MetricId, number>>> = {
+  LCP: 0.1, FCP: 0.1, INP: 16, CLS: 0.01, TBT: 30,
+};
 
 /** A regression is any drop in score > threshold, or a metric worsening > threshold. */
 export function regressed(prev: PerfRun, curr: PerfRun): boolean {
@@ -127,8 +148,10 @@ export function regressed(prev: PerfRun, curr: PerfRun): boolean {
   return (['LCP', 'INP', 'CLS', 'TBT', 'FCP'] as MetricId[]).some((id) => {
     const p = prev.metrics[id].value;
     const c = curr.metrics[id].value;
-    if (p === null || c === null || p <= 0) return false;
-    return (c - p) / p > REGRESSION_THRESHOLD;
+    if (p === null || c === null || c - p < (SMALLEST_CHANGE[id] ?? 0)) return false;
+    // An interaction changed by a scan says nothing about the page.
+    if (id === 'INP' && [prev, curr].some((r) => r.tags.includes('a11y-scanned'))) return false;
+    return c - p > p * REGRESSION_THRESHOLD;
   });
 }
 

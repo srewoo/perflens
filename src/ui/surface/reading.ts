@@ -9,7 +9,8 @@ import {
   GET_SNAPSHOT, sendToRuntime, sendToTab, type CollectorSnapshot,
 } from '../../shared/messages';
 import type { PerfRun } from '../../shared/types';
-import { NOT_COLD, type ColdState, type SurfaceOptions, type SurfaceState } from './types';
+import { isColdReading, type ColdState } from '../../shared/cold';
+import type { SurfaceOptions, SurfaceState } from './types';
 
 /** How often the open surface re-reads the collector. */
 const LIVE_INTERVAL_MS = 1000;
@@ -64,6 +65,8 @@ export function createReading(
   async function tick(): Promise<void> {
     // Skips a beat while a pass runs. Queueing would build a backlog on a slow machine.
     if (state.overlay || state.tabId < 0 || applying) return;
+    // Until the service worker has its reading, what this one belongs to is still open.
+    if (state.cold && state.cold.phase !== 'done') state.cold = await readColdState(state.tabId);
     const snapshot = await readSnapshot(state.tabId);
     if (snapshot) await apply(snapshot);
     else stopLive(); // the tab navigated away and took the collector with it
@@ -109,14 +112,16 @@ async function applyPass(
   state.snapshot = snapshot;
   state.headers = opts.getHeaderMap?.() ?? {};
   const headers = await opts.getHeaders?.(state.tabId);
+  const cold = isColdReading(state.cold, snapshot) ? state.cold : null;
   const run = buildRun(snapshot, {
-    id: crypto.randomUUID(),
+    // One view is one entry in History, however many times it is read.
+    id: snapshot.visitId,
     timestamp: Date.now(),
-    runType: state.cold.wasCold ? 'cold' : 'warm',
+    runType: cold ? 'cold' : 'warm',
     // The conditions the reload ran under, not what the dialog remembers.
-    throttle: state.cold.wasCold ? state.cold.throttle : 'none',
+    throttle: cold?.throttle ?? 'none',
     forced: state.forced,
-    ...(state.cold.wasCold && state.cold.label ? { label: state.cold.label } : {}),
+    ...(cold?.label ? { label: cold.label } : {}),
     ...(state.coverage ? { coverage: state.coverage } : {}),
     ...(headers ? { headers } : {}),
     ...(Object.keys(state.headers).length > 0 ? { headerMap: state.headers } : {}),
@@ -127,7 +132,8 @@ async function applyPass(
   state.delta = deltaFrom(state.history, run);
   onRun();
 
-  if (state.cold.wasCold && state.cold.captured) return;
+  // The service worker saves a Cold Run. This covers the ones it could not score.
+  if (cold && (cold.phase !== 'done' || cold.captured)) return;
   const saved = await saveRun(run);
   state.history = saved.runs;
   state.rejectReason = saved.stored ? null : rejectReason(run);
@@ -143,7 +149,7 @@ function forgetPage(state: SurfaceState): void {
 }
 
 function deltaFrom(history: readonly PerfRun[], run: PerfRun): number | null {
-  const previous = history.find((r) => r.score !== null && canCompare(r, run).ok);
+  const previous = history.find((r) => r.id !== run.id && r.score !== null && canCompare(r, run).ok);
   return previous?.score == null || run.score === null ? null : run.score - previous.score;
 }
 
@@ -152,12 +158,9 @@ async function readSnapshot(tabId: number): Promise<CollectorSnapshot | null> {
   return res?.type === 'PERFLENS_SNAPSHOT' ? res.snapshot : null;
 }
 
-/** Read, not consumed: the flag lives until the tab navigates again. */
-async function readColdState(tabId: number): Promise<ColdState> {
+export async function readColdState(tabId: number): Promise<ColdState | null> {
   const res = await sendToRuntime({ type: 'PERFLENS_COLD_STATE', tabId });
-  if (res?.type !== 'PERFLENS_COLD_FLAG') return NOT_COLD;
-  const { wasCold, captured, throttle, label } = res;
-  return { wasCold, captured, throttle: throttle ?? 'none', ...(label ? { label } : {}) };
+  return res?.type === 'PERFLENS_COLD_FLAG' ? res.cold : null;
 }
 
 function originOf(url: string): string {

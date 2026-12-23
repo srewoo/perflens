@@ -189,13 +189,13 @@ function metricFinding(
 }
 
 function rootCause(findings: readonly Finding[]): string | null {
-  if (findings.length === 0) return 'No significant performance issues detected. This page is within budget.';
+  if (findings.length === 0) return 'No significant performance issues detected.';
   const top = findings[0]!;
   const gain =
     top.estimatedGain.kind === 'time-ms'
       ? `up to ~${formatMs(top.estimatedGain.value)} faster`
       : `~${top.estimatedGain.value} points`;
-  const rest = findings.length > 1 ? ' A few smaller items follow.' : ' Everything else is within budget.';
+  const rest = findings.length > 1 ? ' A few smaller items follow.' : ' Nothing else stands out.';
   return `The biggest lever is to ${lowerFirst(top.title)} (${gain}, estimate).${rest}`;
 }
 

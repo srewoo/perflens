@@ -66,6 +66,13 @@ describe('received runs', () => {
     expect(await getTeamRuns('https://acme.com/other')).toHaveLength(1);
   });
 
+  it('are found from the page they describe, even though its credentials were blanked', async () => {
+    const live = 'https://acme.com/report?id=7&token=s3cret';
+    await importRuns(await roundTrip([run('a', live)]));
+    expect(await getTeamRuns(live)).toHaveLength(1);
+    expect(await getTeamRuns('https://acme.com/report?id=8&token=s3cret')).toHaveLength(0);
+  });
+
   it('drop the oldest first when they would not fit in storage', async () => {
     const size = JSON.stringify(run('x')).length;
     const many = Array.from({ length: Math.ceil(TEAM_BUDGET_BYTES / size) + 20 },

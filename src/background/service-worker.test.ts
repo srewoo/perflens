@@ -42,6 +42,7 @@ describe('Background Service Worker', () => {
           }),
         },
         local: {
+          setAccessLevel: vi.fn(() => Promise.resolve()),
           get: vi.fn((key: string | null) =>
             Promise.resolve(
               key === null ? { ...localStore } : { [key]: localStore[key] },
@@ -142,7 +143,7 @@ describe('Background Service Worker', () => {
     expect(res.type).toBe('PERFLENS_COLD_STARTED');
 
     expect(chrome.storage.session.set).toHaveBeenCalledWith({
-      'perflens:cold:42': { armed: true, captured: false, throttle: 'none' },
+      'perflens:cold:42': { phase: 'loading', captured: false, throttle: 'none' },
     });
     expect(chrome.tabs.reload).toHaveBeenCalledWith(42, { bypassCache: true });
   });
@@ -158,7 +159,8 @@ describe('Background Service Worker', () => {
   });
 
   it('handles PERFLENS_COLD_STATE and retrieves cold run flag', async () => {
-    sessionStore['perflens:cold:42'] = { armed: false, captured: true };
+    const cold = { phase: 'done', captured: true, visit: 'visit-1' };
+    sessionStore['perflens:cold:42'] = cold;
 
     const responsePromise = new Promise<Response>((resolve) => {
       const handled = messageListener!(
@@ -170,9 +172,7 @@ describe('Background Service Worker', () => {
     });
 
     const res = await responsePromise;
-    expect(res).toEqual({
-      type: 'PERFLENS_COLD_FLAG', wasCold: true, captured: true, throttle: 'none',
-    });
+    expect(res).toEqual({ type: 'PERFLENS_COLD_FLAG', cold });
   });
 
   describe('cold auto-capture', () => {
@@ -182,7 +182,7 @@ describe('Background Service Worker', () => {
 
     /** Drive the tab to a completed load and let the settle delay elapse. */
     async function landColdReload(): Promise<void> {
-      sessionStore['perflens:cold:42'] = { armed: true, captured: false };
+      sessionStore['perflens:cold:42'] = { phase: 'loading', captured: false };
       updatedListener!(42, { status: 'complete' });
       await vi.advanceTimersByTimeAsync(3000);
     }
@@ -198,7 +198,9 @@ describe('Background Service Worker', () => {
 
       const runKeys = Object.keys(localStore).filter((k) => k.startsWith('perflens:runs:'));
       expect(runKeys).toHaveLength(1);
-      expect(sessionStore['perflens:cold:42']).toMatchObject({ armed: false, captured: true });
+      expect(sessionStore['perflens:cold:42']).toMatchObject({
+        phase: 'done', captured: true, visit: 'visit-1',
+      });
     });
 
     it('does not claim a capture the history policy rejected', async () => {
@@ -219,8 +221,38 @@ describe('Background Service Worker', () => {
       await landColdReload();
 
       expect(Object.keys(localStore).filter((k) => k.startsWith('perflens:runs:'))).toHaveLength(0);
-      expect(sessionStore['perflens:cold:42']).toMatchObject({ armed: false, captured: false });
+      expect(sessionStore['perflens:cold:42']).toMatchObject({
+        phase: 'done', captured: false, visit: 'visit-1',
+      });
     });
+  });
+
+  it('does not measure an app that moved to another route while it settled', async () => {
+    vi.useFakeTimers();
+    vi.mocked(chrome.tabs.sendMessage)
+      .mockResolvedValueOnce({ type: 'PERFLENS_OK' })
+      .mockResolvedValueOnce({ type: 'PERFLENS_SNAPSHOT', snapshot: snapshot() })
+      .mockResolvedValue({ type: 'PERFLENS_SNAPSHOT', snapshot: snapshot({ visitId: 'visit-2' }) });
+    sessionStore['perflens:cold:42'] = { phase: 'loading', captured: false };
+    updatedListener!(42, { status: 'complete' });
+    await vi.advanceTimersByTimeAsync(3000);
+    vi.useRealTimers();
+    expect(Object.keys(localStore)).toHaveLength(0);
+    expect(sessionStore['perflens:cold:42']).toEqual({ phase: 'done', captured: false });
+  });
+
+  it('keeps the cold run when an app only rewrites its address', async () => {
+    // Chrome reports the tab as loading for `history.pushState` too.
+    const settling = { phase: 'settling', captured: false, throttle: 'none' };
+    sessionStore['perflens:cold:42'] = settling;
+    updatedListener!(42, { status: 'loading' });
+    updatedListener!(42, { status: 'complete' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sessionStore['perflens:cold:42']).toEqual(settling);
+  });
+
+  it('keeps stored settings away from content scripts', () => {
+    expect(chrome.storage.local.setAccessLevel).toHaveBeenCalledWith({ accessLevel: 'TRUSTED_CONTEXTS' });
   });
 
   it('ignores privileged requests from a content script', () => {
@@ -236,7 +268,7 @@ describe('Background Service Worker', () => {
   });
 
   it('starts the collector with the page during a cold reload', async () => {
-    sessionStore['perflens:cold:42'] = { armed: true, captured: false };
+    sessionStore['perflens:cold:42'] = { phase: 'loading', captured: false };
     updatedListener!(42, { status: 'loading' });
     await vi.waitFor(() => expect(chrome.scripting.executeScript).toHaveBeenCalledTimes(2));
     // The flag survives: this load is the cold run, not a navigation away from it.

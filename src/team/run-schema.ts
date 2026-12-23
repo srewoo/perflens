@@ -131,7 +131,8 @@ export const runSchema = z.object({
   rootCause: text.nullable(),
   resources: z.object({
     rollups: z.array(rollup).max(20), thirdParty: rollup, pageWeightBytes: count,
-    pageWeightLowerBound: z.boolean(), blindSpotCount: count, issues: z.array(issue).max(200),
+    pageWeightLowerBound: z.boolean(), blindSpotCount: count,
+    truncated: z.boolean().exactOptional(), issues: z.array(issue).max(200),
   }).nullable(),
   lcpElement: element.nullable(),
   blocking: blocking.nullable(),

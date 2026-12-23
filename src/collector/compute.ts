@@ -191,12 +191,8 @@ export function computeTbt(longTasks: readonly LongTaskEntry[], windowEnd: numbe
  * the session the worse the over-report gets. `accuracy.test.ts` diffs this
  * against the real library and fails on exactly that regression.
  *
- * One deliberate difference from web-vitals: it observes `event` entries with a
- * 40ms `durationThreshold`, so a session of only very fast interactions reports
- * no INP at all. PerfLens reports the longest one instead. Any value that low
- * scores 100 on the INP curve either way, so nothing about the score changes —
- * but reporting `null` would mark the run `provisional`, which would tell the
- * user "you haven't interacted yet" when they demonstrably have.
+ * The tracker observes down to Chrome's 16ms minimum where web-vitals stops at 40ms.
+ * Both score 100 on the INP curve, so only the displayed value differs.
  */
 export function computeInp(
   interactions: readonly InteractionEntry[],

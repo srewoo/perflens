@@ -20,8 +20,8 @@ export interface MetricThreshold {
  * Metric weights and good/poor band anchors. TTFB is shown, not scored.
  *
  * INP and TBT carry the same weight because they fill the same slot: both say how
- * responsive the page is, INP from a real interaction and TBT as its stand-in until
- * there is one. Only one is ever scored, so the weights in use sum to 1.
+ * responsive the page is, INP from real interactions and TBT from the load. Only the
+ * worse one is scored, so the weights in use sum to 1.
  */
 export const METRIC_THRESHOLDS: Readonly<Record<ScoredMetricId, MetricThreshold>> = {
   LCP: { weight: 0.35, good: 2.5, poor: 4.0, unit: 's' },

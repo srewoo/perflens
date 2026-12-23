@@ -64,6 +64,7 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
   const perf = computePerformanceScore(values, { cpuSlowed: slowed });
   const resources = analyzeResources(snapshot.resources, {
     head: snapshot.headSignals,
+    ...(snapshot.resourcesTruncated ? { truncated: true } : {}),
     ...(opts.headerMap ? { redirectHops: redirectHops(opts.headerMap) } : {}),
   });
   const environment = detectEnvironment({
@@ -205,7 +206,7 @@ function buildMetrics(
     LCP: metric('LCP', paint.lcp, 's', paint.paintReason ?? 'no LCP element observed yet'),
     INP: metric('INP', s.inp, 'ms', 'no interaction yet'),
     CLS: metric('CLS', s.cls, 'score', 'no layout data yet'),
-    TBT: metric('TBT', s.tbt, 'ms', s.softNav ? 'available 5s after the route change' : 'available after load'),
+    TBT: metric('TBT', s.tbt, 'ms', s.softNav ? 'available 5s after the route change' : 'available 2s after load'),
     FCP: metric('FCP', paint.fcp, 's', paint.paintReason ?? 'no paint recorded yet'),
     TTFB: metric('TTFB', s.ttfb, 'ms', 'no response timing yet'),
   };

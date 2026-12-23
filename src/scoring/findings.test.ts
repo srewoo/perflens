@@ -18,7 +18,7 @@ describe('deriveFindings', () => {
       lcp: 2.0, inp: 150, cls: 0.02, tbt: 100, fcp: 1.2, resources: noRes,
     });
     expect(findings).toHaveLength(0);
-    expect(rootCause).toMatch(/within budget/i);
+    expect(rootCause).toMatch(/no significant/i);
   });
 
   it('ranks a low-effort oversized hero image above a medium-effort metric fix', () => {

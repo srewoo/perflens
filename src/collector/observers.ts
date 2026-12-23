@@ -1,4 +1,4 @@
-import type { CollectorSnapshot, EnvHints, MetricAttribution } from '../shared/messages';
+import type { CollectorSnapshot, EnvHints, HeadSignals, MetricAttribution } from '../shared/messages';
 import { computeLcpSubparts } from './attribution-metrics';
 import {
   activationOffset, computeNavTiming, computeTbt, computeTtfb, msToS, type NavLike,
@@ -23,6 +23,16 @@ import { ShiftTracker } from './shift-tracker';
  */
 export const SOFT_TBT_WINDOW_MS = 5000;
 
+/**
+ * How long after `load` blocking still counts. An app that renders in the browser does
+ * most of its work just after the event. A fixed span, so that two readings of one load
+ * always agree. The Cold Run capture waits longer than this.
+ */
+export const LOAD_TBT_TAIL_MS = 2000;
+
+/** The page audit walks the whole DOM, so it does not run on every one-second reading. */
+const AUDIT_INTERVAL_MS = 10_000;
+
 const EMPTY_ENV: EnvHints = {
   frameworks: [], hmr: false, sourcemaps: false, devGlobals: [],
   jsErrors: 0, deprecations: [], probed: false,
@@ -43,6 +53,7 @@ export class Collector {
   private readonly mainThread = new MainThreadTracker(this.window_);
   private readonly resources = new ResourceLog(this.window_);
   private env: EnvHints = EMPTY_ENV;
+  private audit: { key: string; at: number; signals: HeadSignals } | null = null;
 
   constructor() {
     this.listenForEnvHints();
@@ -67,6 +78,7 @@ export class Collector {
     const observedMs = Math.round(performance.now() - window_.origin);
 
     return {
+      visitId: window_.visitId,
       url: location.href,
       title: document.title,
       origin: location.origin,
@@ -77,7 +89,7 @@ export class Collector {
       inp: inp.value,
       ttfb,
       tbt: this.blockingTime(nav, loaded, observedMs),
-      attribution: this.attribution(paints.lcp, ttfb, inp.value),
+      attribution: this.attribution(paints.lcp, ttfb, inp.value, offset),
       navTiming: computeNavTiming(nav),
       interacted: inp.count > 0,
       partial: this.isPartial(paints),
@@ -89,6 +101,7 @@ export class Collector {
       memory: heapSample(),
       documentFromCache: documentFromCache(nav),
       resources: toResourceEntries(entries, window_.origin),
+      resourcesTruncated: this.resources.truncated,
       longTasks: this.mainThread.longTasks().map((t) => ({
         startTime: Math.round(t.startTime), duration: Math.round(t.duration),
       })),
@@ -96,8 +109,19 @@ export class Collector {
       env: this.env,
       loaded,
       observedMs,
-      headSignals: collectHeadSignals(entries, paint.lcpUrl),
+      headSignals: this.pageAudit(entries, loaded),
     };
+  }
+
+  /** Measuring must not slow the page down, so the last audit is reused for a while. */
+  private pageAudit(entries: PerformanceResourceTiming[], loaded: boolean): HeadSignals {
+    const { lcpUrl } = this.paint;
+    const key = `${this.window_.visitId} ${loaded} ${lcpUrl}`;
+    const now = performance.now();
+    if (this.audit?.key !== key || now - this.audit.at >= AUDIT_INTERVAL_MS) {
+      this.audit = { key, at: now, signals: collectHeadSignals(entries, lcpUrl) };
+    }
+    return this.audit.signals;
   }
 
   private windowFacts(): Pick<
@@ -112,7 +136,7 @@ export class Collector {
   }
 
   /**
-   * Total blocking time over the window that has a defined end: up to `load` for a
+   * Total blocking time over the window that has a defined end: just past `load` for a
    * page load, or the first seconds after a route change. Null until that end is
    * reached, because a sum over an unfinished window is not yet a measurement.
    */
@@ -123,18 +147,20 @@ export class Collector {
         ? computeTbt(this.mainThread.longTasks(), SOFT_TBT_WINDOW_MS)
         : null;
     }
-    return loaded && nav ? computeTbt(this.mainThread.longTasks(), nav.loadEventEnd) : null;
+    if (!loaded || !nav) return null;
+    const end = nav.loadEventEnd + LOAD_TBT_TAIL_MS;
+    return observedMs >= end ? computeTbt(this.mainThread.longTasks(), end) : null;
   }
 
   private attribution(
-    lcp: number | null, ttfb: number | null, inp: number | null,
+    lcp: number | null, ttfb: number | null, inp: number | null, offset: number,
   ): MetricAttribution {
     const worst = this.interactions.worst(inp);
     // Phases of a load exist only where there was one to decompose.
     const url = this.paint.lcpUrl;
     const hardLoad = lcp !== null && ttfb !== null && !this.window_.restoredFromCache;
     return {
-      lcp: hardLoad ? computeLcpSubparts(lcp, ttfb, url ? this.resources.find(url) : null, 0) : null,
+      lcp: hardLoad ? computeLcpSubparts(lcp, ttfb, url ? this.resources.find(url) : null, offset) : null,
       inp: worst?.phases ?? null,
       inpTarget: worst?.target ?? null,
       cls: this.shifts.ranked(),
@@ -158,8 +184,8 @@ export class Collector {
   /**
    * `window.postMessage` is the page's own message bus, and the isolated world cannot
    * tell our probe's message from one the page sent itself. The payload is validated
-   * and clamped, or any site could declare itself a development build and so decline
-   * to be graded.
+   * and clamped. A page can still claim to be a development build and so hide its
+   * score, which "Score anyway" overrides.
    */
   private listenForEnvHints(): void {
     window.addEventListener('message', (e: MessageEvent) => {

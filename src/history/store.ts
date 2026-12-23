@@ -1,6 +1,6 @@
 import type { PerfRun } from '../shared/types';
 import {
-  shouldStore, trimToBudget, evictionPlan, byteLength, MAX_RUNS_PER_URL,
+  shouldStore, trimToBudget, evictionPlan, byteLength, capRuns,
 } from './policy';
 
 /**
@@ -80,9 +80,7 @@ function mergeRuns(stored: readonly PerfRun[], run: PerfRun): PerfRun[] {
   const byId = new Map<string, PerfRun>();
   for (const existing of stored) byId.set(existing.id, existing);
   byId.set(run.id, run);
-  return [...byId.values()]
-    .sort((a, b) => b.timestamp - a.timestamp)
-    .slice(0, MAX_RUNS_PER_URL);
+  return capRuns([...byId.values()].sort((a, b) => b.timestamp - a.timestamp));
 }
 
 /** Persist a run if eligible. */
@@ -90,8 +88,8 @@ export function saveRun(run: PerfRun): Promise<SaveResult> {
   return serialize(async () => {
     const key = keyFor(run.url);
     const existing = await getRuns(run.url);
-    // The newest stored run gates duplicate passive writes (policy.shouldStore).
-    if (!shouldStore(run, existing[0])) return { runs: existing, stored: false };
+    const last = existing.find((r) => r.id === run.id) ?? existing[0];
+    if (!shouldStore(run, last)) return { runs: existing, stored: false };
 
     const list = mergeRuns(existing, trimToBudget(run));
     await chrome.storage.local.set({ [key]: list });

@@ -36,9 +36,9 @@ describe('summarizeCoverage', () => {
 describe('startCoverage', () => {
   it('starts recording before returning and reads both kinds at the end', async () => {
     const sent: string[] = [];
-    let sheetAdded: (p: unknown) => void = () => undefined;
+    const listeners = new Map<string, (params: unknown) => void>();
     const client: ProtocolClient = {
-      on: (_method, fn) => { sheetAdded = fn; },
+      on: (method, fn) => { listeners.set(method, fn); },
       send: async (method) => {
         sent.push(method);
         if (method === 'Profiler.takePreciseCoverage') {
@@ -57,9 +57,14 @@ describe('startCoverage', () => {
       },
     };
     const session = await startCoverage(client);
+    const sheetAdded = (header: object): void => listeners.get('CSS.styleSheetAdded')?.({ header });
+    // The page on screen has the same stylesheet, which must not be counted as well.
+    sheetAdded({ styleSheetId: 'old', sourceURL: 'https://a.com/app.css', length: 100 });
+    listeners.get('Page.frameNavigated')?.({ frame: { id: 'main' } });
     expect(sent).toContain('Profiler.startPreciseCoverage');
     expect(sent).toContain('CSS.startRuleUsageTracking');
-    sheetAdded({ header: { styleSheetId: 's1', sourceURL: 'https://a.com/app.css', length: 100 } });
+    sheetAdded({ styleSheetId: 's1', sourceURL: 'https://a.com/app.css', length: 100 });
+    listeners.get('Page.frameNavigated')?.({ frame: { id: 'ad', parentId: 'main' } });
 
     expect((await session.finish()).files).toEqual([
       { url: 'https://a.com/app.js', kind: 'js', totalBytes: 200, unusedBytes: 100 },

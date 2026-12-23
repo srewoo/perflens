@@ -12,7 +12,7 @@ import { esc } from '../format';
 
 /** Plain-language explanation for every tag we can attach to a run. */
 const TAG_NOTE: Record<RunTag, string> = {
-  provisional: 'No interaction recorded yet, so blocking time (TBT) stands in for INP in the score.',
+  provisional: 'No interaction recorded yet, so only blocking time (TBT) counts for responsiveness.',
   partial: 'PerfLens joined after this page loaded, so some early events may be missing.',
   'soft-nav': 'Measured after an in-page route change; never compared to a full page load.',
   'a11y-scanned': 'An accessibility scan ran this session, which perturbs INP.',

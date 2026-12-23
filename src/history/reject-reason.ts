@@ -21,7 +21,7 @@ export function rejectReason(run: PerfRun): string | null {
     return 'The page had not finished loading, and PerfLens never stores a reading taken before load.';
   }
   if (run.provisional && run.runType === 'warm') {
-    return 'Warm reads are stored once you interact with the page (so INP is real). A Cold Run is stored immediately.';
+    return 'A passive reading is stored once you interact with the page, so that INP is real. A Cold Run is stored as soon as it finishes.';
   }
   return null; // a duplicate passive read — nothing worth explaining
 }

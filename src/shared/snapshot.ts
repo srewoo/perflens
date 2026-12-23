@@ -103,6 +103,8 @@ export type SoftPaintState = 'measured' | 'waiting' | 'unsupported';
 
 /** Raw, un-scored data the collector holds for the current page. */
 export interface CollectorSnapshot {
+  /** The view being measured. Changes on every load, route change and restore. */
+  readonly visitId: string;
   readonly url: string;
   readonly title: string;
   readonly origin: string;
@@ -149,6 +151,8 @@ export interface CollectorSnapshot {
   /** The document itself came from the HTTP cache. Null when not exposed. */
   readonly documentFromCache?: boolean | null;
   readonly resources: readonly ResourceEntry[];
+  /** Chrome's buffer filled before PerfLens attached, so some requests are missing. */
+  readonly resourcesTruncated?: boolean;
   readonly longTasks: readonly LongTaskEntry[];
   /**
    * Per-script main-thread attribution from Long Animation Frames. Null when the
