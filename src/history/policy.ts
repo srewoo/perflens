@@ -1,3 +1,4 @@
+import { cpuSlowed, describeThrottle } from '../shared/throttle';
 import type { MetricId, PerfRun } from '../shared/types';
 
 /**
@@ -62,10 +63,21 @@ export function canCompare(a: PerfRun, b: PerfRun): { ok: boolean; reason?: stri
   if (a.context.throttle !== b.context.throttle) {
     return {
       ok: false,
-      reason: `different throttling (${describeThrottle(a.context.throttle)} vs ${describeThrottle(b.context.throttle)})`,
+      reason: `different conditions (${describeThrottle(a.context.throttle)} vs ${describeThrottle(b.context.throttle)})`,
     };
   }
-  if (a.runType !== b.runType) return { ok: false, reason: `different cache state (${a.runType} vs ${b.runType})` };
+  if (a.runType !== b.runType) {
+    return { ok: false, reason: `${describeRunType(a.runType)} vs ${describeRunType(b.runType)}` };
+  }
+  const caches = [a.context.cache, b.context.cache];
+  if (caches.includes('cold') && caches.includes('warm')) {
+    return { ok: false, reason: 'one loaded from the network, the other from the HTTP cache' };
+  }
+  // Slowing the CPU narrows the gap between machines, though it does not close it. A
+  // slower network alone leaves the processors as different as they were.
+  if (!cpuSlowed(a.context.throttle) && differentDevice(a, b)) {
+    return { ok: false, reason: 'measured on different hardware at full CPU speed' };
+  }
   if (a.navType !== b.navType) return { ok: false, reason: `different navigation type (${a.navType} vs ${b.navType})` };
   if (a.provisional !== b.provisional) {
     return { ok: false, reason: 'one run has no interaction recorded (provisional), the other does' };
@@ -73,8 +85,15 @@ export function canCompare(a: PerfRun, b: PerfRun): { ok: boolean; reason?: stri
   return { ok: true };
 }
 
-function describeThrottle(profile: string): string {
-  return profile === 'none' ? 'unthrottled' : profile;
+function differentDevice(a: PerfRun, b: PerfRun): boolean {
+  const differs = (x: number | null, y: number | null): boolean => x !== null && y !== null && x !== y;
+  return differs(a.context.deviceCores, b.context.deviceCores)
+    || differs(a.context.deviceMemoryGb, b.context.deviceMemoryGb);
+}
+
+/** What the user did, rather than a claim about the cache that `context.cache` makes. */
+export function describeRunType(type: PerfRun['runType']): string {
+  return type === 'cold' ? 'Cold Run' : 'passive reading';
 }
 
 /** Trim a run to fit the per-run budget (metrics + findings + top-30 resources). */

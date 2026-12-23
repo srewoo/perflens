@@ -1,6 +1,7 @@
 import type { LoafSummary } from '../collector/attribution';
-import type { MetricAttribution } from './messages';
-import type { ThrottleProfile } from '../background/throttle';
+import type { MemorySample, MetricAttribution, PageError } from './snapshot';
+import type { CoverageSummary } from '../coverage/compute';
+import type { ThrottleProfile } from './throttle';
 
 /**
  * PerfLens shared data model.
@@ -18,8 +19,12 @@ import type { ThrottleProfile } from '../background/throttle';
  * `bfcache` / `throttled` run tags and `context.throttle`, and recalibrates the
  * score curve — v2 scores were computed on a different curve and must never be
  * compared numerically with v3 scores.
+ * v4 gives responsiveness one slot in the score (INP, or TBT until there is one),
+ * corrects the TBT curve, reads cache state from resource timing instead of assuming
+ * it, and adds `errors`, `memory`, `coverage` and `label`. Scores from v3
+ * sit on a different curve and are not compared with v4.
  */
-export const SCHEMA_VERSION = 3 as const;
+export const SCHEMA_VERSION = 4 as const;
 
 export type MetricId = 'LCP' | 'INP' | 'CLS' | 'FCP' | 'TTFB' | 'TBT';
 
@@ -73,10 +78,20 @@ export interface NavTiming {
   readonly load: number | null;
 }
 
+/** Connection as Chrome reports it. The `g` kinds are its speed estimate. */
+export type NetworkKind =
+  | 'slow-2g' | '2g' | '3g' | '4g' | 'wifi' | 'ethernet' | 'unknown';
+
+/**
+ * HTTP cache state, read from where the page's bytes actually came from.
+ * `mixed` is a real state: a deploy typically leaves half the assets cached.
+ */
+export type CacheState = 'cold' | 'warm' | 'mixed' | 'unknown';
+
 /** Run-context chip data — attached to every score, everywhere (PRD R-M1). */
 export interface RunContext {
-  readonly cache: 'cold' | 'warm' | 'unknown';
-  readonly network: '4g' | 'wifi' | 'ethernet' | 'unknown';
+  readonly cache: CacheState;
+  readonly network: NetworkKind;
   readonly deviceCores: number | null;
   readonly deviceMemoryGb: number | null;
   readonly build: BuildKind;
@@ -159,8 +174,10 @@ export interface ResourceIssue {
   readonly kind: ResourceIssueKind;
   readonly resources: readonly string[];
   readonly bytes: number;
-  /** Rough time cost in ms, when estimable (e.g. transfer time on 4G). */
+  /** Estimated time cost in ms: waiting that was observed, or bytes over a typical link. */
   readonly timeCostMs: number;
+  /** When the waiting happened, ms from navigation start. Absent for byte costs. */
+  readonly span?: readonly [start: number, end: number];
   readonly severity: Finding['severity'];
   readonly effort: Finding['effort'];
 }
@@ -242,4 +259,14 @@ export interface PerfRun {
   readonly attribution: MetricAttribution;
   /** Document reached load event (gates the A11y scan button until load). */
   readonly loaded: boolean;
+  /* Everything below is absent on runs stored before schema v4. */
+  /** Uncaught errors, rejections and failed requests, oldest first and capped. */
+  readonly errors?: readonly PageError[];
+  readonly memory?: MemorySample | null;
+  /** Unused JS and CSS, when a coverage pass was run. */
+  readonly coverage?: CoverageSummary;
+  /** The name whoever took this run gave it. */
+  readonly label?: string;
+  /** Set when the run came from someone else's bundle: their label for themselves. */
+  readonly importedFrom?: string;
 }

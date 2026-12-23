@@ -4,7 +4,11 @@ release/
 *.log
 .DS_Store
 .vite/
-coverage/
+/coverage/
 public/axe.min.js
 .playwright-mcp/
 store/
+public/collector.js
+public/env-probe.js
+test-results/
+public/privacy.html

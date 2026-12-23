@@ -23,6 +23,11 @@ function mount(over: Partial<SurfaceOptions> = {}): void {
   });
 }
 
+/** Choose a Cold Run option. */
+function pick(name: string, value: string): void {
+  (root.querySelector(`[name="${name}"][value="${value}"]`) as HTMLInputElement).checked = true;
+}
+
 /** How many times axe injection was attempted. */
 function scriptingCalls(): number {
   const fn = chrome.scripting.executeScript as unknown as { mock: { calls: unknown[] } };
@@ -64,8 +69,8 @@ describe('mountSurface — first read', () => {
   it('explains itself when the collector is unreachable', async () => {
     mock.collectorGone = true;
     mount();
-    await settle();
-    expect(root.textContent).toContain('No reading yet');
+    // A freshly injected collector is given a moment before it is asked again.
+    await vi.waitFor(() => expect(root.textContent).toContain('No reading yet'));
   });
 });
 
@@ -98,8 +103,9 @@ describe('cold runs', () => {
     root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
     await settle();
 
-    expect(root.textContent).toContain('This machine, as it is');
-    expect(root.textContent).toContain('Slow 4G');
+    for (const option of ['4× slower', 'Slow 4G', '3G', 'No network']) {
+      expect(root.textContent).toContain(option);
+    }
     expect(mock.runtimeMessages.some((m) => m.type === 'PERFLENS_COLD_RUN')).toBe(false);
   });
 
@@ -108,7 +114,7 @@ describe('cold runs', () => {
     await settle();
     root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
     await settle();
-    root.querySelector<HTMLElement>('[data-throttle="none"]')?.click();
+    root.querySelector<HTMLElement>('[data-action="cold-start"]')?.click();
     await settle();
 
     const msg = mock.runtimeMessages.find((m) => m.type === 'PERFLENS_COLD_RUN');
@@ -124,7 +130,9 @@ describe('cold runs', () => {
     await settle();
     root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
     await settle();
-    root.querySelector<HTMLElement>('[data-throttle="slow-4g-4x"]')?.click();
+    pick('machine', '4');
+    pick('network', 'slow-4g');
+    root.querySelector<HTMLElement>('[data-action="cold-start"]')?.click();
     await settle();
 
     expect(mock.runtimeMessages.find((m) => m.type === 'PERFLENS_COLD_RUN'))
@@ -137,8 +145,7 @@ describe('cold runs', () => {
     await settle();
     root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
     await settle();
-    expect(root.textContent).toContain('debugging this browser');
-    expect(root.textContent).toContain('cannot run');
+    expect(root.textContent).toContain('debugging bar');
   });
 
   it('explains a DevTools conflict instead of silently running unthrottled', async () => {
@@ -147,10 +154,14 @@ describe('cold runs', () => {
     await settle();
     root.querySelector<HTMLElement>('[data-action="cold"]')?.click();
     await settle();
-    root.querySelector<HTMLElement>('[data-throttle="slow-4g-4x"]')?.click();
+    pick('machine', '4');
+    pick('network', 'slow-4g');
+    root.querySelector<HTMLElement>('[data-action="cold-start"]')?.click();
     await settle();
 
     expect(root.textContent).toContain('nothing was measured');
+    // The choices survive, so trying again is one click.
+    expect(root.querySelector<HTMLInputElement>('[name="network"]:checked')?.value).toBe('slow-4g');
   });
 });
 

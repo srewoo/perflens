@@ -60,6 +60,7 @@ export interface PerfEnv {
 export const SUPPORTED_TYPES = [
   'paint', 'largest-contentful-paint', 'layout-shift', 'event', 'first-input',
   'longtask', 'long-animation-frame', 'navigation', 'resource',
+  'soft-navigation', 'interaction-contentful-paint', 'visibility-state',
 ];
 
 /** A complete-looking navigation entry; override any field per test. */

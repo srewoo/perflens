@@ -58,7 +58,7 @@ export function shortUrl(url: string): string {
 
 export function gain(finding: Finding): string {
   return finding.estimatedGain.kind === 'time-ms'
-    ? `~${ms(finding.estimatedGain.value)}`
+    ? `up to ~${ms(finding.estimatedGain.value)}`
     : `~${finding.estimatedGain.value} pts`;
 }
 

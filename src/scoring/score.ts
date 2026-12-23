@@ -1,5 +1,5 @@
 import type { Grade, ScoredMetricId } from '../shared/types';
-import { METRIC_CURVES, METRIC_THRESHOLDS, gradeFor } from '../shared/thresholds';
+import { METRIC_CURVES, METRIC_THRESHOLDS, THROTTLED_TBT_CURVE, gradeFor } from '../shared/thresholds';
 import { logNormalScore } from './statistics';
 
 /**
@@ -14,7 +14,7 @@ export interface ScoreResult {
   /** 0–100, rounded. */
   readonly score: number;
   readonly grade: Grade;
-  /** True when INP was absent and its weight was redistributed (PRD §8.2). */
+  /** True when INP was absent, so TBT stood in for it. */
   readonly provisional: boolean;
   /**
    * False when not one metric was recorded, so `score` carries no information.
@@ -30,51 +30,52 @@ export interface ScoreResult {
   readonly weights: Readonly<Record<string, number>>;
 }
 
-/**
- * A metric's 0–100 sub-score: its position in the log-normal distribution of
- * that metric across real sites (PRD §8.1). 90 means "as fast as the fastest
- * 10% of the web", 50 means "median". See `statistics.ts` for why this replaced
- * an anchor-interpolated curve, and `public/how-scoring.html` for the
- * user-facing explanation — the two must never drift apart.
- */
-export function metricScore(id: ScoredMetricId, value: number): number {
-  return clamp(Math.round(logNormalScore(METRIC_CURVES[id], value) * 100), 0, 100);
+export interface ScoreOptions {
+  /** The processor was slowed, so TBT is read against the mobile curve. */
+  readonly cpuSlowed?: boolean;
 }
 
 /**
- * Compute the overall Performance score.
- * INP requires interaction; when absent, its 25% is redistributed
- * proportionally across the remaining metrics and the result is provisional
- * (PRD §8.2). A provisional score must never be stored or compared.
+ * A metric's 0–100 sub-score: its position on a log-normal curve where 90 is the
+ * "good" threshold and 50 the "poor" one. `public/how-scoring.html` explains this to
+ * users and must be kept in step.
  */
-export function computePerformanceScore(values: MetricValues): ScoreResult {
-  const present = (Object.keys(METRIC_THRESHOLDS) as ScoredMetricId[]).filter(
+export function metricScore(id: ScoredMetricId, value: number, opts: ScoreOptions = {}): number {
+  const curve = id === 'TBT' && opts.cpuSlowed ? THROTTLED_TBT_CURVE : METRIC_CURVES[id];
+  return clamp(Math.round(logNormalScore(curve, value) * 100), 0, 100);
+}
+
+/**
+ * Overall Performance score.
+ *
+ * Responsiveness has one slot. INP fills it when there was an interaction to measure;
+ * until then TBT stands in and the score is provisional. Scoring both would count the
+ * same busy main thread twice. Other missing metrics hand their weight to the rest.
+ */
+export function computePerformanceScore(
+  values: MetricValues, opts: ScoreOptions = {},
+): ScoreResult {
+  const measured = (Object.keys(METRIC_THRESHOLDS) as ScoredMetricId[]).filter(
     (id) => typeof values[id] === 'number' && Number.isFinite(values[id]),
   );
-
-  const hasInp = present.includes('INP');
-  const provisional = !hasInp;
-
+  const provisional = !measured.includes('INP');
+  const present = provisional ? measured : measured.filter((id) => id !== 'TBT');
   if (present.length === 0) {
     return {
-      score: 0, grade: 'poor', provisional: true, measured: false,
-      breakdown: {}, weights: {},
+      score: 0, grade: 'poor', provisional: true, measured: false, breakdown: {}, weights: {},
     };
   }
 
-  // Redistribute weight proportionally across the metrics we actually have.
   const totalWeight = present.reduce((sum, id) => sum + METRIC_THRESHOLDS[id].weight, 0);
-
   const breakdown: Record<string, number> = {};
   const weights: Record<string, number> = {};
   let weighted = 0;
-
   for (const id of present) {
-    const effWeight = METRIC_THRESHOLDS[id].weight / totalWeight;
-    const sub = metricScore(id, values[id] as number);
+    const weight = METRIC_THRESHOLDS[id].weight / totalWeight;
+    const sub = metricScore(id, values[id] as number, opts);
     breakdown[id] = sub;
-    weights[id] = round2(effWeight);
-    weighted += sub * effWeight;
+    weights[id] = round2(weight);
+    weighted += sub * weight;
   }
 
   const score = clamp(Math.round(weighted), 0, 100);

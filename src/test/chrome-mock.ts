@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { OfflineOutcome } from '../background/offline-check';
 import type { CollectorSnapshot } from '../shared/messages';
 
 /**
@@ -21,7 +22,18 @@ export interface ChromeMock {
   collectorGone: boolean;
   /** Whether a requested throttled Cold Run is allowed to succeed. */
   throttleGranted: boolean;
+  /** What the next offline check answers. */
+  offline: OfflineOutcome;
+  /** Host patterns and permissions the user has granted. */
+  readonly grants: Set<string>;
+  /** Answer to the next permission prompt. */
+  permissionAnswer: boolean;
+  /** Chrome refuses to inject, as it does with neither host access nor `activeTab`. */
+  injectionRefused: boolean;
 }
+
+interface PermissionSet { readonly origins?: string[]; readonly permissions?: string[] }
+const flatten = (p: PermissionSet): string[] => [...(p.origins ?? []), ...(p.permissions ?? [])];
 
 export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.url): ChromeMock {
   const local: Record<string, unknown> = {};
@@ -33,6 +45,10 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
     cold: { wasCold: false, captured: false },
     collectorGone: false,
     throttleGranted: true,
+    offline: { report: null },
+    grants: new Set<string>(),
+    permissionAnswer: true,
+    injectionRefused: false,
   };
 
   const chromeMock = {
@@ -61,6 +77,8 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
             return { type: 'PERFLENS_COLD_FLAG', throttle: 'none', ...state.cold };
           case 'PERFLENS_COLD_RUN':
             return { type: 'PERFLENS_COLD_STARTED', throttled: state.throttleGranted };
+          case 'PERFLENS_OFFLINE':
+            return { type: 'PERFLENS_OFFLINE_RESULT', ...state.offline };
           case 'PERFLENS_CLEAR':
             return {
               type: 'PERFLENS_CLEARED',
@@ -95,7 +113,23 @@ export function installChromeMock(snapshot: CollectorSnapshot, url = snapshot.ur
         getBytesInUse: vi.fn(async () => new TextEncoder().encode(JSON.stringify(local)).length),
       },
     },
-    scripting: { executeScript: vi.fn(async () => [{}]) },
+    scripting: {
+      executeScript: vi.fn(async () => {
+        if (state.injectionRefused) throw new Error('Cannot access contents of the page');
+        return [{}];
+      }),
+    },
+    permissions: {
+      request: vi.fn(async (p: PermissionSet) => {
+        if (state.permissionAnswer) for (const g of flatten(p)) state.grants.add(g);
+        return state.permissionAnswer;
+      }),
+      contains: vi.fn(async (p: PermissionSet) => flatten(p).every((g) => state.grants.has(g))),
+      remove: vi.fn(async (p: PermissionSet) => {
+        for (const g of flatten(p)) state.grants.delete(g);
+        return true;
+      }),
+    },
   };
 
   (globalThis as unknown as { chrome: unknown }).chrome = chromeMock;

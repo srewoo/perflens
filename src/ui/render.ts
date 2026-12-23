@@ -1,7 +1,7 @@
 import type { PerfRun } from '../shared/types';
 import { rootCauseBlock, findingsBlock } from './findings-view';
 import {
-  contextChip, devBuildBanner, devtoolsHint, header, loadingBanner, tagStrip,
+  contextChip, devBuildBanner, header, loadingBanner, reportLink, tagStrip,
 } from './render/frame';
 import { categoryStrip, metricsList, scoreBlock } from './render/score';
 import { attributionBlock, blockingBlock, navTimingBlock } from './render/attribution';
@@ -19,7 +19,7 @@ import { actions } from './render/chrome-actions';
  */
 
 export {
-  contextChip, devtoolsHint, settingsButton, tagStrip, themeButton,
+  contextChip, devBuildBanner, loadingBanner, reportLink, settingsButton, tagStrip, themeButton,
 } from './render/frame';
 export { categoryStrip, metricsList, scoreBlock } from './render/score';
 export { attributionBlock, blockingBlock, navTimingBlock } from './render/attribution';
@@ -38,17 +38,23 @@ export function renderRun(
      * rather than derived here so this module stays free of any network concept.
      */
     field?: string;
+    /** Pre-rendered budget result. */
+    budget?: string;
+    /** Pre-rendered hint about how completely the page was observed. */
+    notice?: string;
   } = {},
 ): string {
   return [
-    header(run, opts.showPopout ?? false, opts.refreshing ?? false),
+    header(run, opts.refreshing ?? false),
     contextChip(run),
-    devtoolsHint(),
+    opts.showPopout ? reportLink() : '',
+    opts.notice ?? '',
     tagStrip(run),
     loadingBanner(run),
     devBuildBanner(run),
     scoreBlock(run, opts.scoreDelta),
-    categoryStrip(run.categories),
+    opts.budget ?? '',
+    categoryStrip(run.categories, run.categoryChecks),
     rootCauseBlock(run),
     findingsBlock(run, opts.findingLimit ?? 3),
     metricsList(run),

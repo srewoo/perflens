@@ -1,7 +1,9 @@
 import { fieldEnabled, NO_FIELD_ACCESS, type FieldSettings } from '../../field/settings';
+import type { AccessStatus } from '../../access/grants';
 import type { ThemeMode } from '../theme';
 import { esc, bytes } from '../format';
 import { MAX_RUNS_PER_URL } from '../../history/policy';
+import { accessSettings } from './access';
 import { shell } from './shell';
 
 /**
@@ -70,26 +72,17 @@ export function fieldConsent(origin: string): string {
   `);
 }
 
-/**
- * Cold Run setup: which throttling profile, if any (PRD F8).
- *
- * Presented as a choice rather than a hidden default because the trade-off is
- * real in both directions. Un-throttled measures the machine the user actually
- * has, which is the honest answer to "is this fast for me?" but is not comparable
- * with anyone else's reading. Throttled is reproducible and matches the
- * population the scoring curve was fitted to — at the cost of the `debugger`
- * permission and a Chrome banner.
- */
-
 export function settingsView(
   mode: ThemeMode,
   usageBytes: number,
   urlCount: number,
   field: FieldSettings = NO_FIELD_ACCESS,
+  access?: { readonly status: AccessStatus; readonly host: string },
 ): string {
   const option = (m: ThemeMode, label: string) =>
     `<button class="seg${m === mode ? ' on' : ''}" data-action="theme-mode" data-mode="${m}">${label}</button>`;
   return shell('Settings', `
+    ${access ? accessSettings(access.status, access.host) : ''}
     <div class="set-group">
       <div class="set-k">Theme</div>
       <div class="segs">${option('system', 'System')}${option('light', 'Light')}${option('dark', 'Dark')}</div>
@@ -130,6 +123,10 @@ export function settingsView(
           ? 'The CrUX lookup above is the only network request it makes, and it sends the origin and nothing else.'
           : 'It makes no network requests at all in this configuration.'
       } Runs, exports and history stay in this browser profile as local files or clipboard copies.</div>
+      <div class="ov-actions" style="justify-content:flex-start">
+        <button class="btn ghost" data-action="privacy">Read the privacy policy</button>
+        <button class="btn ghost" data-action="clear">Clear this site's data…</button>
+      </div>
     </div>
   `);
 }

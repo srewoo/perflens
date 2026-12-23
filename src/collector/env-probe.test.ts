@@ -39,6 +39,8 @@ describe('MAIN-world Environment & Build Probe', () => {
     expect(msg.source).toBe('perflens-env');
     expect(msg.hints).toEqual({
       probed: true,
+      attachedLate: true, // jsdom's document is already parsed
+      errors: [],
       frameworks: ['React', 'Next.js'],
       hmr: true,
       sourcemaps: true,

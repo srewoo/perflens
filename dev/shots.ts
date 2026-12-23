@@ -64,7 +64,7 @@ const SHOTS: Readonly<Record<string, Shot>> = {
     html: `<div class="stage">
       ${caption(
         'The score for the page you are actually on',
-        'No synthetic run, no lab throttling, no account. PerfLens reads your live session and grades it against Core Web Vitals thresholds — then names the biggest lever first.',
+        'No account and nothing to set up. PerfLens reads your own session, grades it against Core Web Vitals and names what to fix first.',
       )}
       ${chrome('northwind.example/pricing', popupHtml, 'popup')}
     </div>`,
@@ -74,7 +74,7 @@ const SHOTS: Readonly<Record<string, Shot>> = {
     html: `<div class="stage">
       ${caption(
         'Popup for the verdict, DevTools for the detail',
-        'Response headers are only exposed to a DevTools extension, so the panel is where compression, Cache-Control, and redirect chains live. The popup tells you it is there.',
+        'Response headers are only exposed to a DevTools extension, so the panel is where compression, Cache-Control, and redirect chains live. Everything else is in the report window too.',
         kbd('Open DevTools with', '⌥ ⌘ I'),
       )}
       ${chrome('northwind.example/pricing', popupHtml, 'popup')}

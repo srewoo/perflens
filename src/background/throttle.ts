@@ -1,68 +1,14 @@
+import { conditionsOf, type ThrottleProfile } from '../shared/throttle';
+
 /**
  * CPU and network throttling over the Chrome DevTools Protocol.
  *
- * Why this exists: every other PerfLens reading is taken on the machine you
- * happen to be using, which makes the number honest but unreproducible — a
- * colleague on different hardware gets a different score for the same code, and
- * TBT in particular reads far better on a fast laptop than the 200/1200ms scoring
- * anchors (fitted to a throttled mid-tier mobile CPU) assume. Throttling is the
- * only way to make two readings comparable across machines.
- *
- * What it costs, stated plainly because it is not free:
- *  - The `debugger` permission, granted **at install** for everyone, including the
- *    majority who never throttle. It cannot be optional: Chrome forbids `debugger`
- *    in `optional_permissions` and drops it silently if you try, leaving
- *    `chrome.debugger` undefined and throttling permanently broken — see the note
- *    in `manifest.config.ts`. PerfLens still gates the capability behind an
- *    explicit per-run choice and attaches only for a run the user picked a
- *    throttled profile for, but the install prompt cannot be made to say so.
- *  - Chrome shows a "PerfLens is debugging this browser" banner for the duration.
- *  - It cannot attach while DevTools is open on the same tab — Chrome allows one
- *    debugger client per target. The panel surface has to say so rather than fail
- *    mysteriously.
+ * It needs the `debugger` permission, which Chrome does not allow as optional. Chrome
+ * shows a "PerfLens started debugging this browser" bar while attached, and an extension
+ * cannot attach to a tab that DevTools is already attached to in some versions, so that
+ * failure has its own reason. Nothing attaches unless the user picks a slower machine or
+ * network, an offline check, or a coverage pass.
  */
-
-/** A named throttling profile. `none` is the un-throttled default. */
-export type ThrottleProfile = 'none' | 'slow-4g-4x' | 'fast-4g-2x';
-
-export interface ThrottleSettings {
-  /** Multiplier for CPU slowdown, 1 = no throttling. */
-  readonly cpuRate: number;
-  /** Round-trip latency in ms. */
-  readonly latencyMs: number;
-  /** Download throughput in bytes/sec. */
-  readonly downloadBps: number;
-  /** Upload throughput in bytes/sec. */
-  readonly uploadBps: number;
-  /** Shown on the run, so a stored reading records the conditions it was taken under. */
-  readonly label: string;
-}
-
-const KBPS = 1024 / 8;
-
-/**
- * Lighthouse's own presets, so a throttled PerfLens run and a Lighthouse run are
- * taken under the same simulated conditions. "Slow 4G" is Lighthouse's mobile
- * default; the 0.9 factor on throughput is theirs too, a fudge for the difference
- * between the target bandwidth and what packet-level throttling actually delivers.
- */
-export const THROTTLE_PROFILES: Readonly<Record<ThrottleProfile, ThrottleSettings | null>> = {
-  none: null,
-  'slow-4g-4x': {
-    cpuRate: 4,
-    latencyMs: 150,
-    downloadBps: Math.round(1.6 * 1024 * KBPS * 0.9),
-    uploadBps: Math.round(750 * KBPS * 0.9),
-    label: 'Slow 4G · 4× CPU',
-  },
-  'fast-4g-2x': {
-    cpuRate: 2,
-    latencyMs: 40,
-    downloadBps: Math.round(9 * 1024 * KBPS * 0.9),
-    uploadBps: Math.round(1.5 * 1024 * KBPS * 0.9),
-    label: 'Fast 4G · 2× CPU',
-  },
-};
 
 export type AttachFailure = 'no-permission' | 'devtools-open' | 'unavailable';
 
@@ -82,8 +28,8 @@ export async function applyThrottling(
   tabId: number,
   profile: ThrottleProfile,
 ): Promise<AttachResult> {
-  const settings = THROTTLE_PROFILES[profile];
-  if (!settings) return { ok: true };
+  if (profile === 'none') return { ok: true };
+  const { machine, network } = conditionsOf(profile);
   if (!chrome.debugger) return { ok: false, reason: 'no-permission' };
 
   try {
@@ -93,18 +39,19 @@ export async function applyThrottling(
   }
 
   try {
-    await chrome.debugger.sendCommand({ tabId }, 'Emulation.setCPUThrottlingRate', {
-      rate: settings.cpuRate,
-    });
-    // Network.enable must precede emulateNetworkConditions or the command is a
-    // no-op that reports success.
-    await chrome.debugger.sendCommand({ tabId }, 'Network.enable');
-    await chrome.debugger.sendCommand({ tabId }, 'Network.emulateNetworkConditions', {
-      offline: false,
-      latency: settings.latencyMs,
-      downloadThroughput: settings.downloadBps,
-      uploadThroughput: settings.uploadBps,
-    });
+    if (machine.rate > 1) {
+      await chrome.debugger.sendCommand({ tabId }, 'Emulation.setCPUThrottlingRate', { rate: machine.rate });
+    }
+    if (network.conditions) {
+      // Without Network.enable the next command reports success and does nothing.
+      await chrome.debugger.sendCommand({ tabId }, 'Network.enable');
+      await chrome.debugger.sendCommand({ tabId }, 'Network.emulateNetworkConditions', {
+        offline: false,
+        latency: network.conditions.latencyMs,
+        downloadThroughput: network.conditions.downloadBps,
+        uploadThroughput: network.conditions.uploadBps,
+      });
+    }
     return { ok: true };
   } catch {
     // Half-applied throttling would silently produce a reading under unknown
@@ -146,7 +93,7 @@ async function detach(tabId: number): Promise<void> {
   }
 }
 
-function classifyAttachError(error: unknown): AttachFailure {
+export function classifyAttachError(error: unknown): AttachFailure {
   const message = error instanceof Error ? error.message : String(error);
   // Chrome's wording for the one-client-per-target rule mentions the other client.
   if (/already attached|another debugger|devtools/i.test(message)) return 'devtools-open';

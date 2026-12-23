@@ -30,6 +30,8 @@ const OVERSIZED_IMAGE = 200 * KB;
 const LEGACY_IMAGE_MIN = 80 * KB;
 const LARGE_THIRD_PARTY = 150 * KB;
 const SLOW_MS = 1000;
+/** One round trip on a typical mobile connection. */
+const REDIRECT_MS = 120;
 
 export function analyzeResources(
   resources: readonly ResourceEntry[],
@@ -94,7 +96,8 @@ function deriveIssues(
     if (cat === 'image' && r.transferSize > OVERSIZED_IMAGE) {
       issues.push({
         id: id(), kind: 'oversized-image', resources: [r.name], bytes: r.transferSize,
-        timeCostMs: transferMs(r.transferSize), severity: 'high', effort: 'low',
+        // Compressing or resizing rarely removes more than half of an image.
+        timeCostMs: transferMs(r.transferSize * 0.5), severity: 'high', effort: 'low',
       });
     } else if (cat === 'image' && r.transferSize > LEGACY_IMAGE_MIN && isLegacyFormat(r.name)) {
       issues.push({
@@ -106,7 +109,8 @@ function deriveIssues(
     if (r.renderBlocking && (cat === 'script' || cat === 'stylesheet')) {
       issues.push({
         id: id(), kind: 'render-blocking', resources: [r.name], bytes: r.transferSize,
-        timeCostMs: Math.max(80, r.duration), severity: 'high', effort: 'medium',
+        timeCostMs: r.duration, span: [r.startTime, r.startTime + r.duration],
+        severity: 'high', effort: 'medium',
       });
     }
 
@@ -119,7 +123,7 @@ function deriveIssues(
       if (hopCount === undefined || hopCount >= 2) {
         issues.push({
           id: id(), kind: 'redirect-chain', resources: [r.name], bytes: 0,
-          timeCostMs: 120 * chain,
+          timeCostMs: REDIRECT_MS * chain, span: [r.startTime, r.startTime + REDIRECT_MS * chain],
           severity: chain >= 2 ? 'medium' : 'low',
           effort: 'low',
         });
@@ -136,7 +140,9 @@ function deriveIssues(
     if (r.duration > SLOW_MS) {
       issues.push({
         id: id(), kind: 'slow-resource', resources: [r.name], bytes: r.transferSize,
-        timeCostMs: r.duration, severity: 'medium', effort: 'medium',
+        // Only the time past the budget is the finding; every request takes some time.
+        timeCostMs: r.duration - SLOW_MS, span: [r.startTime + SLOW_MS, r.startTime + r.duration],
+        severity: 'medium', effort: 'medium',
       });
     }
   }
@@ -209,7 +215,10 @@ function extIsFont(name: string): boolean {
   return /\.(woff2?|ttf|otf|eot)(\?|$)/i.test(name);
 }
 
-/** Approximate transfer time on a mid-tier connection (~1.5 MB/s effective). */
+/**
+ * Transfer time on a mid-tier connection (~1.5 MB/s). Modelled rather than observed:
+ * wasted bytes barely register on an office network and dominate on a phone.
+ */
 function transferMs(bytes: number): number {
   return Math.round((bytes / (1.5 * 1024 * 1024)) * 1000);
 }

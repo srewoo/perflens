@@ -26,8 +26,11 @@ describe('metricScore — log-normal calibration', () => {
     expect(metricScore('LCP', 4.0)).toBe(50);
     expect(metricScore('CLS', 0.1)).toBe(90);
     expect(metricScore('CLS', 0.25)).toBe(50);
-    expect(metricScore('TBT', 200)).toBe(90);
-    expect(metricScore('TBT', 1200)).toBe(50);
+    // TBT depends on CPU speed: the desktop curve by default, mobile when the CPU is slowed.
+    expect(metricScore('TBT', 150)).toBe(90);
+    expect(metricScore('TBT', 350)).toBe(50);
+    expect(metricScore('TBT', 200, { cpuSlowed: true })).toBe(90);
+    expect(metricScore('TBT', 600, { cpuSlowed: true })).toBe(50);
   });
 
   it('no longer awards 100 for merely reaching the "good" band', () => {
@@ -72,18 +75,26 @@ describe('computePerformanceScore', () => {
     expect(r.grade).toBe('average');
   });
 
-  it('marks the run provisional and redistributes weight when INP is absent', () => {
+  it('scores responsiveness once: TBT is ignored as soon as there is an INP', () => {
+    const calm = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 0, FCP: 1.8 });
+    const busy = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 5000, FCP: 1.8 });
+    expect(busy.score).toBe(calm.score);
+    expect(busy.weights).not.toHaveProperty('TBT');
+    expect(Object.values(busy.weights).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
+  });
+
+  it('gives TBT the responsiveness weight while INP is absent', () => {
     const r = computePerformanceScore({ LCP: 2.5, CLS: 0.1, TBT: 200, FCP: 1.8 });
     expect(r.provisional).toBe(true);
-    // Remaining weights (0.30+0.20+0.15+0.10 = 0.75) must renormalise to 1.
+    expect(r.weights['TBT']).toBe(0.3);
     const sum = Object.values(r.weights).reduce((a, b) => a + b, 0);
     expect(sum).toBeCloseTo(1, 2);
     expect(r.weights).not.toHaveProperty('INP');
   });
 
   it('does not let an absent INP change an all-good score', () => {
-    const withInp = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 200, FCP: 1.8 });
-    const withoutInp = computePerformanceScore({ LCP: 2.5, CLS: 0.1, TBT: 200, FCP: 1.8 });
+    const withInp = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.1, TBT: 150, FCP: 1.8 });
+    const withoutInp = computePerformanceScore({ LCP: 2.5, CLS: 0.1, TBT: 150, FCP: 1.8 });
     expect(withoutInp.score).toBe(withInp.score);
   });
 
@@ -92,7 +103,7 @@ describe('computePerformanceScore', () => {
     expect(r.provisional).toBe(true);
   });
 
-  it('weights LCP most heavily (30%)', () => {
+  it('weights LCP most heavily', () => {
     // Only LCP poor vs only CLS poor: LCP should hurt the score more.
     const lcpBad = computePerformanceScore({ LCP: 4.0, INP: 200, CLS: 0.1, TBT: 200, FCP: 1.8 });
     const clsBad = computePerformanceScore({ LCP: 2.5, INP: 200, CLS: 0.25, TBT: 200, FCP: 1.8 });

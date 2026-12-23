@@ -23,7 +23,7 @@ describe('checksView', () => {
     const html = checksView('Best Practices checks', run().categoryChecks['best-practices']);
     expect(html).toContain('Served over HTTPS');
     expect(html).toContain("can't be verified here");
-    expect(html).toContain('Open the DevTools panel for header analysis');
+    expect(html).toContain('Needs response headers');
   });
 });
 
@@ -41,7 +41,7 @@ describe('compareView', () => {
   it('refuses to diff runs with different cache states, and says which', () => {
     const html = compareView(run({}, { runType: 'cold', id: 'a' }), run({}, { runType: 'warm', id: 'b' }));
     expect(html).toContain("aren't comparable");
-    expect(html).toContain('different cache state');
+    expect(html).toContain('Cold Run vs passive reading');
   });
 
   it('orders the columns oldest → newest whichever way the runs arrive', () => {
@@ -63,9 +63,9 @@ describe('historyView', () => {
   it('blocks staging against an incomparable run, with the reason', () => {
     const cold = run({}, { runType: 'cold', id: 'a' });
     const warm = run({}, { runType: 'warm', id: 'b' });
-    const html = historyView([warm, cold], 100, cold.id);
+    const html = historyView([warm, cold], 100, { selected: cold.id });
     expect(html).toContain("can't compare");
-    expect(html).toContain('different cache state');
+    expect(html).toContain('Cold Run vs passive reading');
   });
 
   it('points at Cold Run when there is nothing stored yet', () => {
@@ -73,7 +73,7 @@ describe('historyView', () => {
   });
 
   it('explains why nothing was stored instead of suggesting a Cold Run that cannot work', () => {
-    const html = historyView([], 0, undefined, 'Runs are not stored while the score is suppressed for a development build.');
+    const html = historyView([], 0, { rejectReason: 'Runs are not stored while the score is suppressed for a development build.' });
     expect(html).toContain('suppressed for a development build');
     expect(html).not.toContain('Run a Cold Run to capture');
   });
@@ -113,7 +113,7 @@ describe('historyView', () => {
 
     it('says the pool is single-condition, so nobody reads it as an all-runs average', () => {
       const html = historyView(spread([80, 81, 79]), 100);
-      expect(html).toContain('warm · hard');
+      expect(html).toContain('passive reading · full load');
       expect(html).toContain('mixed conditions are never pooled');
     });
 
@@ -241,7 +241,6 @@ describe('resourcesView', () => {
   it('explains the missing header analysis in the popup, not just omits it', () => {
     const html = resourcesView(run(), false);
     expect(html).toContain('DevTools');
-    expect(html).toContain('Cache-Control');
   });
 
   it('says header analysis is active in the panel', () => {

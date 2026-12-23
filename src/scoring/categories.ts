@@ -7,9 +7,12 @@ import { gradeFor } from '../shared/thresholds';
  * binary checks; the score is the pass rate over the checks we can actually
  * verify. A check we cannot verify is `unknown` and excluded from the
  * denominator — never silently counted as a pass. Header-dependent checks are
- * `unknown` in the popup and resolved in the DevTools panel (F4 AC). No
+ * `unknown` until something can see response headers (F4 AC). No
  * composite site grade is ever produced (R-S1).
  */
+
+/** Why a check or column is empty. Extensions see response headers only from DevTools. */
+export const NEEDS_HEADERS = 'Needs response headers. Open the PerfLens panel in DevTools and reload the page.';
 
 export interface CategoryInput {
   readonly https: boolean;
@@ -91,7 +94,8 @@ export function bestPracticesCategory(input: CategoryInput): CategoryResult {
     check('reasonable-weight', 'Page weight under 3 MB', weightMb < 3,
       `${weightMb.toFixed(1)} MB${input.resources.pageWeightLowerBound ? '+ (cross-origin hidden)' : ''}`),
     probeCheck('no-js-errors', 'No uncaught JavaScript errors', env,
-      env ? env.jsErrors === 0 : undefined,
+      // A probe that attached late missed the page's start, so silence proves nothing.
+      env && !(env.attachedLate && env.jsErrors === 0) ? env.jsErrors === 0 : undefined,
       env && env.jsErrors > 0 ? `${env.jsErrors} uncaught error(s) or rejection(s)` : undefined),
     probeCheck('no-deprecated-apis', 'No deprecated APIs reported', env,
       env ? env.deprecations.length === 0 : undefined,
@@ -253,7 +257,7 @@ function check(id: string, label: string, pass: boolean, detail?: string): Categ
 
 function headerCheck(id: string, label: string, pass: boolean | undefined): CategoryCheck {
   if (pass === undefined) {
-    return { id, label, status: 'unknown', detail: 'Open the DevTools panel for header analysis' };
+    return { id, label, status: 'unknown', detail: NEEDS_HEADERS };
   }
   return { id, label, status: pass ? 'pass' : 'fail' };
 }

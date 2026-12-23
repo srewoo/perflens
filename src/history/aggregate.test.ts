@@ -104,8 +104,8 @@ describe('cohortFor', () => {
   });
 
   it('describes what makes the cohort alike', () => {
-    expect(cohortFor([run({ runType: 'cold' })]).label).toBe('cold · hard');
-    expect(cohortFor([run({ provisional: true })]).label).toBe('warm · hard · provisional');
+    expect(cohortFor([run({ runType: 'cold' })]).label).toBe('Cold Run · full load');
+    expect(cohortFor([run({ provisional: true })]).label).toBe('passive reading · full load · provisional');
   });
 
   it('handles an empty history', () => {

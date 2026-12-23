@@ -1,4 +1,7 @@
+import type { CollectorSnapshot } from '../shared/snapshot';
 import type { PerfRun } from '../shared/types';
+import type { TeamBundle } from '../team/bundle';
+import { toTrace } from '../export/trace';
 import { toJSON, toCSV, toMarkdown } from '../export/serialize';
 import { getRuns } from '../history/store';
 import { copyText, downloadText, timestampSlug } from './io';
@@ -23,6 +26,10 @@ export interface ExportActions {
   readonly csv: (historyKey: string, fallback: PerfRun | null) => Promise<void>;
   /** Copy the text of the AI fix prompt textarea. */
   readonly copyPrompt: () => Promise<void>;
+  /** Save it, for an agent that reads files. */
+  readonly savePrompt: () => void;
+  readonly trace: (run: PerfRun, snapshot: CollectorSnapshot) => void;
+  readonly bundle: (bundle: TeamBundle) => void;
   /** Transient confirmation, appended to the surface root. */
   readonly toast: (ok: boolean, message?: string) => void;
 }
@@ -34,10 +41,16 @@ export function createExportActions(root: HTMLElement): ExportActions {
   function toast(ok: boolean, message?: string): void {
     const note = document.createElement('div');
     note.className = 'toast';
+    note.setAttribute('role', 'status');
     note.textContent = message ?? (ok ? 'Copied ✓' : 'Copy failed');
     root.appendChild(note);
     setTimeout(() => note.remove(), TOAST_MS);
   }
+
+  const promptText = (): string | null =>
+    root.querySelector<HTMLTextAreaElement>('#ai-text')?.value ?? null;
+  const save = (kind: string, extension: string, mime: string, text: string): void =>
+    downloadText(`perflens-${kind}-${timestampSlug(Date.now())}.${extension}`, mime, text);
 
   return {
     toast,
@@ -61,8 +74,17 @@ export function createExportActions(root: HTMLElement): ExportActions {
     },
 
     copyPrompt: async () => {
-      const textarea = document.getElementById('ai-text') as HTMLTextAreaElement | null;
-      if (textarea) toast(await copyText(textarea.value));
+      const text = promptText();
+      if (text !== null) toast(await copyText(text));
     },
+
+    savePrompt: () => {
+      const text = promptText();
+      if (text !== null) save('prompt', 'md', 'text/markdown', text);
+    },
+
+    trace: (run, snapshot) => save('trace', 'json', 'application/json', toTrace(run, snapshot)),
+
+    bundle: (bundle) => save('team', 'json', 'application/json', JSON.stringify(bundle)),
   };
 }

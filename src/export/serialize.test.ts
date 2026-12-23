@@ -38,7 +38,7 @@ describe('toMarkdown', () => {
   it('produces a pasteable brief with score, context, and categories', () => {
     const md = toMarkdown(run);
     expect(md).toContain('PerfLens Score');
-    expect(md).toContain('Cache: warm');
+    expect(md).toContain('Cache: unknown');
     expect(md).toContain('| Category | Score | Confidence |');
     expect(md).not.toMatch(/lighthouse/i); // R-M3
   });

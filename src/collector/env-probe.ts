@@ -9,12 +9,17 @@
  * rejections carry the same signal without touching page state.
  */
 import type { EnvHints } from '../shared/messages';
+import { PageErrors } from './page-errors';
 
-let jsErrors = 0;
+/** Injection and registration can both land on one page; the second would count twice. */
+const LOADED = Symbol.for('perflens.probe');
+const page = window as unknown as Record<symbol, boolean | undefined>;
+const alreadyRunning = page[LOADED] === true;
+page[LOADED] = true;
+
+const attachedLate = document.readyState !== 'loading';
+const errors = new PageErrors(window);
 const deprecations = new Set<string>();
-
-window.addEventListener('error', () => { jsErrors += 1; }, true);
-window.addEventListener('unhandledrejection', () => { jsErrors += 1; }, true);
 
 try {
   const Observer = (window as unknown as { ReportingObserver?: ReportingObserverCtor })
@@ -66,7 +71,9 @@ function detect(): EnvHints {
     hmr,
     sourcemaps,
     devGlobals,
-    jsErrors,
+    jsErrors: errors.count,
+    errors: errors.entries(),
+    attachedLate,
     deprecations: [...deprecations].slice(0, 10),
     probed: true,
   };
@@ -80,13 +87,18 @@ function post(): void {
   }
 }
 
-// Frameworks attach during load and errors arrive later, so keep the collector's
-// copy fresh: post now, once settled after load, then on a slow heartbeat.
-post();
-if (document.readyState !== 'complete') {
-  window.addEventListener('load', () => setTimeout(post, 300), { once: true });
+// Frameworks attach during load and errors arrive later. Post once now, once after
+// load, and after that only when the collector asks, so an idle page costs nothing.
+if (!alreadyRunning) {
+  post();
+  if (document.readyState !== 'complete') {
+    window.addEventListener('load', () => setTimeout(post, 300), { once: true });
+  }
+  window.addEventListener('message', (e: MessageEvent) => {
+    const d = e.data as { source?: string } | null;
+    if (e.source === window && d?.source === 'perflens-env-request') post();
+  });
 }
-setInterval(post, 2000);
 
 interface ReportingObserverCtor {
   new (

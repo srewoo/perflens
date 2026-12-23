@@ -18,7 +18,7 @@ import globals from 'globals';
  *  - `innerHTML` on anything but the one audited render path (see below).
  */
 export default tseslint.config(
-  { ignores: ['dist/**', 'release/**', 'store/**', 'node_modules/**', 'public/axe.min.js'] },
+  { ignores: ['dist/**', 'release/**', 'store/**', 'node_modules/**', 'public/*.js'] },
 
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
@@ -133,13 +133,20 @@ export default tseslint.config(
     },
   },
 
+  // One screenful of one topic per file. Tests are lists, so they are exempt.
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/**/*.test.ts', 'src/test/**'],
+    rules: { 'max-lines': ['error', { max: 300 }] },
+  },
+
   // Release tooling is plain ESM JavaScript run by node, not part of the bundle.
   {
-    files: ['scripts/**/*.mjs', 'eslint.config.js'],
+    files: ['scripts/**/*.mjs', 'e2e/**/*.mjs', 'eslint.config.js'],
     extends: [tseslint.configs.disableTypeChecked],
     // Browser globals too: the store-asset capture script passes callbacks to
     // Playwright's `page.evaluate`, whose body runs in the page, not in node.
-    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    languageOptions: { globals: { ...globals.node, ...globals.browser, chrome: 'readonly' } },
     rules: { 'no-console': 'off' },
   },
 );

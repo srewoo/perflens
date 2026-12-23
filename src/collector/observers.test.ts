@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Collector } from './observers';
 
 describe('Collector Core & Observers', () => {
@@ -199,49 +199,82 @@ describe('Collector Core & Observers', () => {
     expect(new Collector().snapshot().headSignals.noindex).toBe(true);
   });
 
-  /** What the MAIN-world nav probe posts when the page's router navigates. */
-  function navMessage(url: string): void {
-    const event = new MessageEvent('message', { data: { source: 'perflens-nav', url } });
-    Object.defineProperty(event, 'source', { value: window });
-    window.dispatchEvent(event);
-  }
+  describe('route changes', () => {
+    /**
+     * jsdom has no Navigation API, so this stands in for the one event target the
+     * collector listens on. The page's own pushState fires it in every world.
+     */
+    function installNavigation(): (url: string, navigationType?: string) => void {
+      const target = new EventTarget();
+      (window as unknown as { navigation: EventTarget }).navigation = target;
+      return (url, navigationType = 'push') => {
+        history.replaceState({}, '', url);
+        target.dispatchEvent(Object.assign(new Event('currententrychange'), { navigationType }));
+      };
+    }
+    let navigate: ReturnType<typeof installNavigation>;
 
-  describe('soft navigation', () => {
-    // The collector cannot detect route changes itself: it lives in the isolated
-    // world, where `history` is a different object than the page's router calls.
-    // It patched `history.pushState` there for a while, which passed in jsdom —
-    // one realm — and never once fired in a real browser.
-    it('starts a new window when the MAIN-world probe reports a new route', () => {
+    beforeEach(() => {
+      history.replaceState({}, '', '/');
+      navigate = installNavigation();
+      Object.defineProperty(document, 'readyState', { value: 'complete', configurable: true });
+    });
+    afterEach(() => {
+      delete (window as unknown as { navigation?: EventTarget }).navigation;
+      delete (document as unknown as { readyState?: string }).readyState;
+      history.replaceState({}, '', '/');
+    });
+
+    it('starts a new window on a new route, without patching history', () => {
+      const pushState = history.pushState;
       const collector = new Collector();
+      expect(history.pushState).toBe(pushState);
       expect(collector.snapshot().softNav).toBe(false);
 
-      navMessage('http://localhost/page2');
+      navigate('/page2');
       expect(collector.snapshot().softNav).toBe(true);
     });
 
-    it('ignores a same-route report so query-param churn cannot reset the window', () => {
-      // Routers call replaceState constantly to sync filters, scroll and
-      // analytics params. Treating those as navigations would restart the CLS
-      // window every few hundred ms and no reading could ever accumulate.
+    it('ignores query-param churn so it cannot reset the window', () => {
       const collector = new Collector();
-      navMessage('http://localhost/?filter=all&utm=x');
-      navMessage('http://localhost/?filter=mine');
+      navigate('/?filter=all&utm=x', 'replace');
+      navigate('/?filter=mine', 'replace');
       expect(collector.snapshot().softNav).toBe(false);
     });
 
-    it('treats a hash change as a route change, for hash routers', () => {
+    it('treats an address rewritten during load as part of that load', () => {
+      Object.defineProperty(document, 'readyState', { value: 'loading', configurable: true });
       const collector = new Collector();
-      navMessage('http://localhost/#/settings');
+      navigate('/home', 'replace');
+      expect(collector.snapshot().softNav).toBe(false);
+    });
+
+    it('counts a router hash as a route, but not an in-page anchor', () => {
+      const collector = new Collector();
+      navigate('/#pricing');
+      expect(collector.snapshot().softNav).toBe(false);
+      navigate('/#/settings');
       expect(collector.snapshot().softNav).toBe(true);
     });
 
-    it('still detects back/forward without the MAIN-world probe', () => {
-      // popstate is a real DOM event and reaches the isolated world, so it is
-      // the fallback if page CSP blocks the MAIN-world script.
+    it('detects back/forward without the Navigation API', () => {
+      delete (window as unknown as { navigation?: EventTarget }).navigation;
       const collector = new Collector();
       history.pushState({}, '', '/elsewhere');
       window.dispatchEvent(new PopStateEvent('popstate'));
       expect(collector.snapshot().softNav).toBe(true);
+    });
+
+    it('notices a route change made before it was injected', () => {
+      // The document was loaded for "/", so its LCP does not describe this view.
+      history.replaceState({}, '', '/already-moved');
+      expect(new Collector().snapshot().softNav).toBe(true);
+    });
+
+    it('says a route change cannot be painted where the browser has no support', () => {
+      const collector = new Collector();
+      navigate('/page2');
+      expect(collector.snapshot()).toMatchObject({ softPaint: 'unsupported', lcp: null, ttfb: null });
     });
   });
 

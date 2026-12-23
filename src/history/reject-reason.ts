@@ -27,7 +27,7 @@ export function rejectReason(run: PerfRun): string | null {
 }
 
 /**
- * Why a throttled Cold Run could not be set up.
+ * Why a slowed-down Cold Run, an offline check or a coverage pass could not start.
  *
  * Each case needs different words: "DevTools is already attached" is a normal
  * thing for a developer to be doing, not a fault. Every message ends by saying
@@ -36,10 +36,10 @@ export function rejectReason(run: PerfRun): string | null {
  */
 export function throttleFailureMessage(reason?: string): string {
   if (reason === 'devtools-open') {
-    return 'Chrome allows one debugger per tab, and DevTools is already attached to this one. Close DevTools (or use the popup on a tab without it open) and try again — nothing was measured.';
+    return 'DevTools or another debugger is already attached to this tab. Close it and try again. Nothing was measured.';
   }
   if (reason === 'no-permission') {
-    return 'Chrome has not granted the debugger permission to this build, so throttling could not be applied. Reload the extension at chrome://extensions and accept the permission prompt. Nothing was measured.';
+    return 'Chrome has not given PerfLens the debugger permission this needs. Your organisation may block it. Nothing was measured.';
   }
-  return 'Throttling could not be set up on this tab, so nothing was measured — an un-throttled run would not have been what you asked for.';
+  return 'Chrome would not let PerfLens control this tab, so nothing was measured. Reload the page and try again.';
 }

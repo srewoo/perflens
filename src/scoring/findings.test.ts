@@ -58,3 +58,23 @@ describe('deriveFindings', () => {
     expect(rootCause).toMatch(/render-blocking/i);
   });
 });
+
+describe('gain estimates', () => {
+  const slow = (duration: number): ReturnType<typeof res> =>
+    res({ name: `https://acme.com/${duration}`, initiatorType: 'fetch', duration, startTime: 0 });
+  const base = { lcp: 2.0, inp: 150, cls: 0.02, tbt: 100, fcp: 1.2 };
+
+  it('charges a slow request only for the time past one second', () => {
+    const resources = analyzeResources([slow(1200), slow(1500)]);
+    const { findings } = deriveFindings({ ...base, resources });
+    expect(findings.find((f) => f.id === 'slow-resource')?.estimatedGain.value).toBe(500);
+  });
+
+  it('offers points for blocking time only while TBT is part of the score', () => {
+    const gainOf = (inp: number | null): string | undefined =>
+      deriveFindings({ ...base, inp, tbt: 500, resources: noRes })
+        .findings.find((f) => f.id === 'metric-TBT')?.estimatedGain.kind;
+    expect(gainOf(null)).toBe('score-points');
+    expect(gainOf(150)).toBe('time-ms');
+  });
+});

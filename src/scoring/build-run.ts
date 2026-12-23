@@ -13,7 +13,9 @@ import { analyzeResources } from './resources';
 import { deriveFindings } from './findings';
 import { detectEnvironment, shouldSuppressScore } from './environment';
 import { bestPracticesCategory, seoCategory, type HeaderFacts } from './categories';
-import type { ThrottleProfile } from '../background/throttle';
+import { cacheStateOf } from './cache-state';
+import type { CoverageSummary } from '../coverage/compute';
+import { cpuSlowed, type ThrottleProfile } from '../shared/throttle';
 
 export interface BuildRunOptions {
   readonly id: string;
@@ -27,13 +29,17 @@ export interface BuildRunOptions {
   readonly headerMap?: Readonly<Record<string, HeaderInfo>>;
   /** Accessibility category from a completed axe scan (PRD F5). */
   readonly accessibility?: CategoryScore;
+  readonly label?: string;
+  readonly coverage?: CoverageSummary;
   /** CPU/network throttling in force for this reading (PRD F8 throttled runs). */
   readonly throttle?: ThrottleProfile;
 }
 
 /** Reasons a paint metric is unavailable, surfaced verbatim in the UI (R-M4). */
 const PARTIAL_REASON = 'extension loaded after navigation started';
-const SOFT_NAV_REASON = 'not measurable after a route change';
+const SOFT_WAITING_REASON =
+  'no paint reported yet: Chrome only reports one for a route change that a click or key press caused';
+const SOFT_UNSUPPORTED_REASON = 'this Chrome version cannot measure paints after a route change';
 const BACKGROUND_REASON = 'tab was in the background while the page painted';
 const BFCACHE_REASON = 'page was restored from the back/forward cache — nothing was painted';
 
@@ -43,21 +49,7 @@ const BFCACHE_REASON = 'page was restored from the back/forward cache — nothin
  * identical across popup and panel (R-U1).
  */
 export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): PerfRun {
-  // Paint metrics are only trustworthy for a complete hard navigation. A late
-  // injection or a soft navigation makes them unmeasurable rather than merely
-  // absent, so they are blanked with the reason instead of being shown as if
-  // they were solid (PRD F1 AC).
-  // Ordered most-specific first: a bfcache restore or a route change explains the
-  // missing paints exactly, and must not be blamed on late injection.
-  const paintReason = snapshot.restoredFromCache
-    ? BFCACHE_REASON
-    : snapshot.softNav
-      ? SOFT_NAV_REASON
-      : snapshot.backgrounded
-        ? BACKGROUND_REASON
-        : snapshot.partial
-          ? PARTIAL_REASON
-          : null;
+  const paintReason = whyNoPaint(snapshot);
   const lcp = paintReason ? null : snapshot.lcp;
   const fcp = paintReason ? null : snapshot.fcp;
 
@@ -66,7 +58,10 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
   const values: MetricValues = {
     LCP: lcp, INP: snapshot.inp, CLS: snapshot.cls, TBT: snapshot.tbt, FCP: fcp,
   };
-  const perf = computePerformanceScore(values);
+  const throttle = opts.throttle ?? 'none';
+  const throttled = throttle !== 'none';
+  const slowed = cpuSlowed(throttle);
+  const perf = computePerformanceScore(values, { cpuSlowed: slowed });
   const resources = analyzeResources(snapshot.resources, {
     head: snapshot.headSignals,
     ...(opts.headerMap ? { redirectHops: redirectHops(opts.headerMap) } : {}),
@@ -79,7 +74,7 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
 
   const { findings, rootCause } = deriveFindings({
     lcp, inp: snapshot.inp, cls: snapshot.cls,
-    tbt: snapshot.tbt, fcp, resources,
+    tbt: snapshot.tbt, fcp, resources, loadMs: snapshot.navTiming.load, cpuSlowed: slowed,
   });
 
   const bp = bestPracticesCategory({
@@ -89,17 +84,10 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
   const seo = seoCategory(snapshot.headSignals);
 
   const runType = opts.runType ?? 'warm';
-  const tags: RunTag[] = [];
-  if (perf.provisional) tags.push('provisional');
-  if (snapshot.partial) tags.push('partial');
-  if (snapshot.softNav) tags.push('soft-nav');
-  if (snapshot.backgrounded) tags.push('backgrounded');
-  if (snapshot.restoredFromCache) tags.push('bfcache');
-  const throttle = opts.throttle ?? 'none';
-  if (throttle !== 'none') tags.push('throttled');
-  if (!snapshot.loaded) tags.push('loading');
-  if (forced && environment.build === 'development') tags.push('forced');
-  if (opts.accessibility) tags.push('a11y-scanned');
+  const tags = tagsFor(snapshot, {
+    provisional: perf.provisional, throttled, scanned: !!opts.accessibility,
+    forced: forced && environment.build === 'development',
+  });
 
   // A run with nothing measured has no score to report, exactly like a suppressed
   // dev build: both must come out null rather than as a confident 0.
@@ -129,16 +117,8 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
     navType: snapshot.softNav ? 'soft' : 'hard',
     tags,
     context: {
-      // A Cold Run bypassed the HTTP cache, so it is known cache-cold (it does
-      // not clear cookies or storage — this field describes the cache, not a
-      // first visit). Any other reading of a completed hard navigation is a
-      // warm read. Mid-load and soft-nav readings stay honest.
-      cache:
-        runType === 'cold'
-          ? 'cold'
-          : snapshot.loaded && !snapshot.softNav
-            ? 'warm'
-            : 'unknown',
+      // A Cold Run bypassed the cache by construction. Anything else is read from the page.
+      cache: runType === 'cold' ? 'cold' : cacheStateOf(snapshot),
       network: snapshot.network,
       deviceCores: snapshot.deviceCores,
       deviceMemoryGb: snapshot.deviceMemoryGb,
@@ -168,7 +148,44 @@ export function buildRun(snapshot: CollectorSnapshot, opts: BuildRunOptions): Pe
     attribution: paintReason
       ? { ...snapshot.attribution, lcp: null }
       : snapshot.attribution,
+    errors: snapshot.env.errors ?? [],
+    memory: snapshot.memory ?? null,
+    ...(opts.coverage ? { coverage: opts.coverage } : {}),
+    ...(opts.label ? { label: opts.label } : {}),
   };
+}
+
+/**
+ * Why the paint metrics cannot be trusted, or null when they can. Most specific first:
+ * a restored page or a route change explains missing paints exactly, and must not be
+ * blamed on the extension having loaded late.
+ */
+function whyNoPaint(s: CollectorSnapshot): string | null {
+  if (s.restoredFromCache) return BFCACHE_REASON;
+  if (s.softNav) {
+    if (s.softPaint === 'measured') return null;
+    return s.softPaint === 'waiting' ? SOFT_WAITING_REASON : SOFT_UNSUPPORTED_REASON;
+  }
+  if (s.backgrounded) return BACKGROUND_REASON;
+  return s.partial ? PARTIAL_REASON : null;
+}
+
+function tagsFor(
+  s: CollectorSnapshot,
+  is: { provisional: boolean; throttled: boolean; forced: boolean; scanned: boolean },
+): RunTag[] {
+  const candidates: readonly [RunTag, boolean][] = [
+    ['provisional', is.provisional],
+    ['partial', s.partial],
+    ['soft-nav', s.softNav],
+    ['backgrounded', s.backgrounded],
+    ['bfcache', s.restoredFromCache],
+    ['throttled', is.throttled],
+    ['loading', !s.loaded],
+    ['forced', is.forced],
+    ['a11y-scanned', is.scanned],
+  ];
+  return candidates.filter(([, on]) => on).map(([tag]) => tag);
 }
 
 /** Hop count per final URL, from the HAR-derived per-request header map. */
@@ -188,7 +205,7 @@ function buildMetrics(
     LCP: metric('LCP', paint.lcp, 's', paint.paintReason ?? 'no LCP element observed yet'),
     INP: metric('INP', s.inp, 'ms', 'no interaction yet'),
     CLS: metric('CLS', s.cls, 'score', 'no layout data yet'),
-    TBT: metric('TBT', s.tbt, 'ms', 'available after load'),
+    TBT: metric('TBT', s.tbt, 'ms', s.softNav ? 'available 5s after the route change' : 'available after load'),
     FCP: metric('FCP', paint.fcp, 's', paint.paintReason ?? 'no paint recorded yet'),
     TTFB: metric('TTFB', s.ttfb, 'ms', 'no response timing yet'),
   };

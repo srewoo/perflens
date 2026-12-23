@@ -12,8 +12,8 @@ import { esc } from '../format';
 
 /** Plain-language explanation for every tag we can attach to a run. */
 const TAG_NOTE: Record<RunTag, string> = {
-  provisional: 'No interaction recorded yet, so INP is excluded from the score.',
-  partial: 'PerfLens loaded after this navigation started — paint metrics are not available.',
+  provisional: 'No interaction recorded yet, so blocking time (TBT) stands in for INP in the score.',
+  partial: 'PerfLens joined after this page loaded, so some early events may be missing.',
   'soft-nav': 'Measured after an in-page route change; never compared to a full page load.',
   'a11y-scanned': 'An accessibility scan ran this session, which perturbs INP.',
   forced: 'Score forced past the development-build warning.',
@@ -23,15 +23,10 @@ const TAG_NOTE: Record<RunTag, string> = {
   bfcache:
     'Restored from the back/forward cache: no page load happened here, so there are no paint metrics to report.',
   throttled:
-    'Measured under simulated CPU and network throttling, so this run is reproducible on other machines — and comparable only with other runs on the same profile.',
+    'Measured with the machine or network slowed down on purpose, and comparable only with runs slowed the same way.',
 };
 
-export function header(run: PerfRun, showPopout: boolean, refreshing = false): string {
-  const popout = showPopout
-    ? `<button class="icobtn" data-action="popout" aria-label="Open in a window" title="Open in a resizable window">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 4l-8 8" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>`
-    : '';
+export function header(run: PerfRun, refreshing = false): string {
   return `
   <div class="surf-head">
     <span class="mark" aria-hidden="true">
@@ -41,7 +36,6 @@ export function header(run: PerfRun, showPopout: boolean, refreshing = false): s
       <div class="t">${esc(run.title || 'Untitled')}</div>
       <div class="u">${esc(run.url)}</div>
     </div>
-    ${popout}
     ${themeButton()}
     <button class="icobtn" data-action="history" aria-label="History" title="History">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="8.5"/></svg>
@@ -105,26 +99,11 @@ export function contextChip(run: PerfRun): string {
   </div>`;
 }
 
-/**
- * Points the popup at the panel for the detail the popup cannot show — per-request
- * response headers are only exposed to a DevTools extension, so this is a real
- * capability gap, not a cross-sell (see the same note in `overlays.ts`).
- *
- * Text, not a button: an extension cannot open DevTools programmatically, so the
- * keyboard shortcut is the actionable part. Rendered by the popup layout only —
- * the panel already *is* the destination.
- */
-export function devtoolsHint(): string {
-  const mac = /mac/i.test(
-    (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ??
-      navigator.platform ??
-      '',
-  );
-  const keys = mac ? '⌥ ⌘ I' : 'F12';
+/** The way from the five-second verdict to everything behind it. */
+export function reportLink(): string {
   return `<div class="dthint">
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M9 8 4.5 12 9 16" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 8l4.5 4L15 16" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span>More detail in <b>DevTools → PerfLens</b>: per-request headers, compression, and the full resource table.</span>
-    <kbd>${keys}</kbd>
+    <span>Waterfall, every request, long tasks and history</span>
+    <button class="tag act" data-action="popout">Open full report</button>
   </div>`;
 }
 
@@ -160,8 +139,7 @@ export function devBuildBanner(run: PerfRun): string {
     <div>
       <b>This looks like a development build.</b> Timings won't reflect production${signals ? ` — ${esc(signals)}` : ''}.
       <div class="banner-actions">
-        <button class="btn tiny ghost" data-action="dismiss-dev">Dismiss</button>
-        <button class="btn tiny" data-action="force-score">Force a score</button>
+        <button class="btn tiny" data-action="force-score">Score it anyway</button>
       </div>
     </div>
   </div>`;

@@ -1,6 +1,7 @@
 import type { CategoryCheck, PerfRun } from '../../shared/types';
 import type { A11yResult, AxeImpact } from '../../a11y/score';
 import { scoreAccessibility } from '../../a11y/score';
+import { NEEDS_HEADERS } from '../../scoring/categories';
 import { bytes, esc, safeHttpUrl } from '../format';
 import { cap, sevClass, shell } from './shell';
 
@@ -16,6 +17,9 @@ export function exportMenu(): string {
       <button class="ov-item" data-action="export-md"><b>Copy Markdown brief</b><span>Paste straight into a Jira comment or MR</span></button>
       <button class="ov-item" data-action="export-json"><b>Download JSON</b><span>Full run, schema-versioned</span></button>
       <button class="ov-item" data-action="export-csv"><b>Download CSV</b><span>Flat metrics table for this URL's history</span></button>
+      <button class="ov-item" data-action="export-trace"><b>Download trace</b><span>Requests, long tasks and milestones. Opens in ui.perfetto.dev</span></button>
+      <button class="ov-item" data-action="share"><b>Share with your team</b><span>A file of runs and the budget for this page</span></button>
+      <button class="ov-item" data-action="ai-run"><b>Prompt for a coding agent</b><span>Every finding with its measured evidence and how to verify the fix</span></button>
     </div>
   `);
 }
@@ -23,10 +27,11 @@ export function exportMenu(): string {
 /** F12 — editable AI fix-prompt preview. */
 export function aiPromptPreview(text: string): string {
   return shell('AI fix prompt', `
-    <p class="ov-note">Review and edit before copying. Clipboard only — nothing is sent anywhere.</p>
+    <p class="ov-note">Review and edit before copying. PerfLens copies or saves it locally — nothing is sent anywhere.</p>
     <textarea class="ov-textarea" id="ai-text" spellcheck="false">${esc(text)}</textarea>
     <div class="ov-actions">
       <button class="btn ghost" data-action="back">Close</button>
+      <button class="btn ghost" data-action="ai-save">Save as file</button>
       <button class="btn primary" data-action="ai-copy">Copy to clipboard</button>
     </div>
   `);
@@ -133,7 +138,7 @@ export function resourcesView(run: PerfRun, hasHeaders: boolean): string {
   // rather than leaving the gap unexplained (PRD F4 AC).
   const headerNote = hasHeaders
     ? `<p class="ov-note" style="margin-top:12px">Compression, cache and redirect-hop analysis is active for requests seen since this panel opened.</p>`
-    : `<p class="ov-warn">Response headers aren't available here: Chrome only exposes them to the DevTools panel. Open <b>DevTools → PerfLens</b> for compression, <code>Cache-Control</code>, and redirect-chain analysis per request.</p>`;
+    : `<p class="ov-note">${NEEDS_HEADERS}</p>`;
   return shell('Resource diagnostics', `
     <p class="ov-note">Per-type transfer for this session. Cross-origin resources without <code>Timing-Allow-Origin</code> can't be sized and are shown as a blind spot — never counted as 0 bytes.</p>
     <div class="restable-wrap"><table class="restable">

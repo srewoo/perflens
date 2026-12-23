@@ -52,11 +52,40 @@ describe('buildRun', () => {
     expect(run.categories.find((c) => c.category === 'performance')?.confidence).toBe('medium');
   });
 
-  it('blanks the paint metrics after a soft navigation', () => {
-    const run = buildRun({ ...base, softNav: true }, opts);
-    expect(run.metrics.LCP.value).toBeNull();
-    expect(run.metrics.FCP.unavailableReason).toBe('not measurable after a route change');
-    expect(run.lcpElement).toBeNull();
+  it('keeps the paints of a route change Chrome measured', () => {
+    const run = buildRun({ ...base, softNav: true, softPaint: 'measured' }, opts);
+    expect(run.metrics.LCP.value).toBe(3.9);
+    expect(run.metrics.FCP.value).toBe(1.6);
+  });
+
+  it('blanks the paints of an unmeasured route change and says which kind it is', () => {
+    const waiting = buildRun({ ...base, softNav: true, softPaint: 'waiting' }, opts);
+    expect(waiting.metrics.LCP.value).toBeNull();
+    expect(waiting.metrics.FCP.unavailableReason).toContain('click or key press');
+    expect(waiting.lcpElement).toBeNull();
+    const old = buildRun({ ...base, softNav: true, softPaint: 'unsupported', tbt: null }, opts);
+    expect(old.metrics.LCP.unavailableReason).toContain('this Chrome version');
+    expect(old.metrics.TBT.unavailableReason).toContain('5s after the route change');
+  });
+
+  it('carries the errors, heap sample and label it was given', () => {
+    const errors = [{ kind: 'error' as const, message: 'boom', source: '', line: 1, atMs: 5 }];
+    const memory = { usedBytes: 1, totalBytes: 2, limitBytes: 3 };
+    const run = buildRun(
+      { ...base, memory, env: { ...base.env, errors, jsErrors: 1 } },
+      { ...opts, label: 'v2.4' },
+    );
+    expect(run).toMatchObject({ errors, memory, label: 'v2.4' });
+    expect(buildRun(base, opts)).toMatchObject({ errors: [], memory: null });
+  });
+
+  it('does not call a page error-free when the probe missed its start', () => {
+    const status = (over: Partial<CollectorSnapshot['env']>): string | undefined =>
+      buildRun({ ...base, env: { ...base.env, ...over } }, opts)
+        .categoryChecks['best-practices'].find((c) => c.id === 'no-js-errors')?.status;
+    expect(status({ attachedLate: true })).toBe('unknown');
+    expect(status({ attachedLate: true, jsErrors: 2 })).toBe('fail');
+    expect(status({ attachedLate: false })).toBe('pass');
   });
 
   it('tags a still-loading run and drops its confidence', () => {
@@ -85,8 +114,8 @@ describe('buildRun', () => {
     const run = buildRun(base, opts);
     expect(run.context.deviceCores).toBe(8);
     expect(run.context.network).toBe('wifi');
-    // A completed hard navigation that wasn't a Cold Run is a warm read.
-    expect(run.context.cache).toBe('warm');
+    // No resources, so no evidence about the cache.
+    expect(run.context.cache).toBe('unknown');
     expect(buildRun(base, { ...opts, runType: 'cold' }).context.cache).toBe('cold');
     // Mid-load, the cache state genuinely isn't known.
     expect(buildRun({ ...base, loaded: false }, opts).context.cache).toBe('unknown');

@@ -1,12 +1,12 @@
 {
   "name": "perflens",
-  "version": "2.2",
+  "version": "3.0.0",
   "description": "PerfLens — a real-session performance observer for Chrome (MV3). Popup + DevTools panel.",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "vite",
-    "prebuild": "node scripts/copy-axe.mjs && node scripts/make-icons.mjs",
+    "prebuild": "node scripts/copy-axe.mjs && node scripts/make-icons.mjs && node scripts/make-privacy-page.mjs && node scripts/build-content.mjs",
     "build": "tsc --noEmit && vite build",
     "zip": "node scripts/pack-zip.mjs",
     "store:assets": "node scripts/make-store-assets.mjs",
@@ -17,16 +17,21 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "build:content": "node scripts/build-content.mjs",
+    "pree2e": "npm run build",
+    "e2e": "node --test --test-timeout=60000 \"e2e/*.test.mjs\""
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^2.0.0-beta.28",
     "@eslint/js": "^9.39.5",
     "@types/chrome": "^0.0.270",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.21.5",
     "eslint": "^9.39.5",
     "globals": "^17.9.0",
     "jsdom": "^24.1.1",
-    "playwright": "^1.62.0",
+    "playwright": "^1.66.1",
     "typescript": "^5.5.4",
     "typescript-eslint": "^8.67.0",
     "vite": "^5.4.2",
@@ -34,6 +39,10 @@
     "web-vitals": "^6.0.1"
   },
   "dependencies": {
-    "axe-core": "^4.12.1"
+    "axe-core": "^4.12.1",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22.2"
   }
 }

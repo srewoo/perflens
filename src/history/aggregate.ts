@@ -1,5 +1,5 @@
 import type { MetricId, PerfRun } from '../shared/types';
-import { canCompare } from './policy';
+import { canCompare, describeRunType } from './policy';
 
 /**
  * Aggregation over stored runs (PRD F9).
@@ -72,7 +72,7 @@ export function cohortFor(runs: readonly PerfRun[]): RunCohort {
 }
 
 function describe(run: PerfRun): string {
-  const parts: string[] = [run.runType, run.navType];
+  const parts = [describeRunType(run.runType), run.navType === 'soft' ? 'route change' : 'full load'];
   if (run.provisional) parts.push('provisional');
   return parts.join(' · ');
 }

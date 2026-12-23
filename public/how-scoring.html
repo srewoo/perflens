@@ -29,39 +29,35 @@
       <p class="sub">A real-session measurement, not a lab audit.</p>
 
       <div class="callout">
-        <b>PerfLens is not Lighthouse.</b> The scoring <em>curve</em> is now the same one, so a
-        given metric value earns the same sub-score in both. What differs is the measurement: PerfLens
-        reads the page as it behaves right now on <em>your</em> device, network and cache state, with
-        no CPU or network throttling, while Lighthouse simulates a median mobile user. Expect
-        PerfLens to read higher on a fast machine — especially TBT. That's why every score carries a
-        run-context chip, and why the two numbers should never be filed as disagreeing.
+        <b>PerfLens is not Lighthouse, and the scores are not interchangeable.</b> Lighthouse loads a
+        page in a controlled lab. PerfLens reads your session, on your device, network and cache. The
+        two also weigh metrics differently: Lighthouse has no INP, and PerfLens has no Speed Index.
       </div>
 
       <h2>The Performance score</h2>
-      <p>The 0–100 Performance score is a weighted blend of five Web Vitals. Each metric's
-        sub-score is <b>its position in the distribution of that metric across real websites</b>,
-        which is log-normal. A sub-score of 90 means "as fast as the fastest 10% of the web"; 50
-        means "the median site". The curve is defined by those two points, and the parameters come
-        from HTTP Archive data — the same ones Lighthouse uses, baked in at build time. Nothing is
-        fetched to compute a score.</p>
+      <p>The score blends four parts: loading (LCP), responsiveness (INP or TBT), stability (CLS) and
+        first paint (FCP). Each metric gets 90 points at its "good" limit and 50 at its "poor" limit,
+        with a smooth log-normal curve between and beyond them. Nothing is fetched to compute it.</p>
       <div class="callout mono" style="font-size:12.5px">
         σ = |ln(p10 / median)| / (√2 · 0.9062)<br />
         metric score = erfc( (ln(value) − ln(median)) / (√2 · σ) ) / 2 × 100
       </div>
-      <p>Because the scale is a population, not a pair of hand-picked anchors, <b>reaching the
-        "good" band scores 90, not 100</b> — "good" is the entry price, not perfection. And a
-        metric far past "poor" keeps falling instead of flooring at 0, so the score can still tell
-        bad apart from disastrous.</p>
+      <p>So <b>reaching "good" scores 90, not 100</b>, and a metric far past "poor" keeps falling, which
+        still tells bad from disastrous.</p>
       <table>
         <thead><tr><th>Metric</th><th>Weight</th><th>Scores 90</th><th>Scores 50</th></tr></thead>
         <tbody>
-          <tr><td>LCP</td><td class="num">30%</td><td class="num">2.5s</td><td class="num">4.0s</td></tr>
-          <tr><td>INP</td><td class="num">25%</td><td class="num">200ms</td><td class="num">500ms</td></tr>
-          <tr><td>CLS</td><td class="num">20%</td><td class="num">0.10</td><td class="num">0.25</td></tr>
-          <tr><td>TBT (observed)</td><td class="num">15%</td><td class="num">200ms</td><td class="num">1200ms</td></tr>
+          <tr><td>LCP</td><td class="num">35%</td><td class="num">2.5s</td><td class="num">4.0s</td></tr>
+          <tr><td>INP</td><td class="num">30%</td><td class="num">200ms</td><td class="num">500ms</td></tr>
+          <tr><td>TBT, until there is an INP</td><td class="num">30%</td><td class="num">150ms</td><td class="num">350ms</td></tr>
+          <tr><td>TBT, with a slower machine</td><td class="num">30%</td><td class="num">200ms</td><td class="num">600ms</td></tr>
+          <tr><td>CLS</td><td class="num">25%</td><td class="num">0.10</td><td class="num">0.25</td></tr>
           <tr><td>FCP</td><td class="num">10%</td><td class="num">1.8s</td><td class="num">3.0s</td></tr>
         </tbody>
       </table>
+      <p>The limits for LCP, INP and CLS are Google's Core Web Vitals limits. TBT depends on processor speed, so
+        it uses Lighthouse's desktop limits at full speed and its mobile ones when you slow the machine
+        down. If a metric is missing, its weight is shared among the rest.</p>
       <p>The coloured band chip next to each metric is a separate thing: it uses the official Web
         Vitals good / needs-improvement / poor boundaries, which is why a metric can show a green
         chip and still contribute a sub-score of 90 rather than 100.</p>
@@ -74,11 +70,9 @@
           towards the worst 5-second session window. A page read after 60s of scrolling can score
           lower than the same page read at 5s. The <span class="mono">Window</span> chip shows how
           long the reading covers — compare readings with similar windows.</li>
-        <li><b>INP changes the formula.</b> Before your first interaction there is no INP, so the
-          score is <span class="mono">provisional</span> and INP's 25% is spread over the other
-          metrics. After you interact, INP joins at full weight. A provisional and a
-          non-provisional score are different calculations, and moving between them can shift the
-          number by 15–20 points with nothing about the page having changed.</li>
+        <li><b>INP replaces TBT.</b> Until you interact, there is no INP, so TBT stands in for
+          responsiveness and the score is <span class="mono">provisional</span>. Once you interact, INP
+          takes over that 30%. The score can move without the page having changed.</li>
         <li><b>TBT is fixed at load.</b> Total Blocking Time counts only long tasks inside the
           load window, so it does not drift upwards while a busy single-page app keeps working.</li>
       </ul>
@@ -87,11 +81,10 @@
         that is a bug — please report it.</p>
 
       <h2>The provisional score</h2>
-      <p>INP needs a real interaction. On a freshly loaded page there isn't one yet, so INP's
-        25% is redistributed proportionally across the other metrics and the score is marked
-        <span class="mono">· provisional</span>. Interact with the page to include responsiveness.</p>
+      <p>INP needs a real interaction. Click, tap or type on the page and responsiveness is scored from
+        what you experienced instead of from blocking time.</p>
       <p>A provisional score is never compared against a non-provisional one — the two have
-        different weighting bases. Passive provisional readings aren't stored at all. The one
+        different bases. Passive provisional readings aren't stored at all. The one
         exception is a deliberate <b>Cold Run</b>: it is kept as a baseline even while provisional
         (otherwise cold history could never accumulate) and is only ever compared with another
         provisional cold run.</p>
@@ -111,17 +104,12 @@
       <p>Performance, Accessibility, Best Practices, and SEO are scored independently, each with a
         confidence label. There is deliberately <b>no single averaged site grade</b> — averaging a
         high-confidence performance score with a shallow SEO check produces a meaningless number.</p>
-      <p>Best Practices is 25 fixed checks and SEO (basic) is 13. Both are pass rates over the
-        checks that can actually be verified here: anything unverifiable is marked
-        <span class="mono">unknown</span> and left out of the denominator rather than counted as a
-        pass. Click either score in PerfLens to see every check and why it passed, failed, or
-        couldn't be run.</p>
-      <p>Five of the Best Practices checks read security response headers — HSTS, nosniff, framing
-        protection, <span class="mono">Referrer-Policy</span> and CSP — and Chrome only exposes
-        response headers to a DevTools extension. In the popup those five are
-        <span class="mono">unknown</span>; open <b>DevTools → PerfLens</b> and they resolve. This is
-        why the same page can show a different Best Practices score in the two surfaces: the
-        denominator is genuinely different, because the panel can verify more.</p>
+      <p>Best Practices and SEO (basic) are pass rates over a fixed list of checks. Anything that cannot
+        be verified is marked <span class="mono">unknown</span> and left out, never counted as a pass.
+        Click either score to see every check and its evidence.</p>
+      <p>Some Best Practices checks need response headers, such as compression, caching and security headers.
+        Chrome shows headers only to a DevTools extension. Open <b>DevTools → PerfLens</b> and reload
+        to resolve them. The same page can score differently there, because more could be checked.</p>
 
       <h2>One reading is not the score</h2>
       <p>Because PerfLens measures a real session rather than a controlled one, a single reading is a
@@ -141,24 +129,23 @@
         because there is no reliable way to apportion that. Unattributable executions are listed as
         such rather than dropped, so the numbers still add up.</p>
 
-      <h2>Throttling: making a reading reproducible</h2>
-      <p>By default PerfLens measures the machine you are actually using. That is the honest answer
-        to "is this fast for me?", but it is not comparable with a reading taken on different
-        hardware — and it is why TBT tends to look better here than in Lighthouse, whose 200ms/1200ms
-        anchors were fitted to a throttled mid-tier mobile CPU.</p>
-      <p>A <b>Cold Run</b> can instead apply Lighthouse's own CPU and network profiles (Slow 4G with
-        a 4× CPU slowdown, or Fast 4G with 2×). That makes the reading reproducible across machines
-        and puts it on the same footing as the scoring curve. It costs the
-        <span class="mono">debugger</span> permission, and Chrome shows a "being debugged" banner while
-        the reading is taken. Throttling is removed as soon as the run finishes.</p>
-      <p>Chrome does not allow <span class="mono">debugger</span> to be requested on demand — it is
-        granted at install or not at all — so the install prompt mentions it even if you never
-        throttle. PerfLens only ever attaches when you explicitly pick a throttled profile, and
-        detaches the moment the reading is taken.</p>
-      <p>A throttled run is only ever compared with another run on the <em>same</em> profile. If
-        throttling cannot be set up — most often because DevTools is already attached to that tab,
-        and Chrome allows only one debugger per tab — PerfLens measures nothing rather than quietly
-        giving you an un-throttled number under a throttled label.</p>
+      <h2>Cold Run: other machines and networks</h2>
+      <p>By default PerfLens measures your own machine and connection, which answers "is this fast for
+        me?". A <b>Cold Run</b> can reload the page under other conditions:</p>
+      <table>
+        <thead><tr><th>Choice</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>2×, 4×, 6× slower machine</td><td>Slows the processor relative to yours. On a fast laptop,
+            4× is roughly a mid-range phone and 6× a low-end one.</td></tr>
+          <tr><td>Fast 4G, Slow 4G, 3G</td><td>Chrome DevTools' own network presets.</td></tr>
+          <tr><td>No network</td><td>Reloads offline, lists what failed, then restores the page. Not scored.</td></tr>
+        </tbody>
+      </table>
+      <p>Because the slowdown is relative, two people choosing 4× on different computers get close results,
+        not equal ones. Runs are only compared with runs taken under the same conditions.</p>
+      <p>This uses Chrome's <span class="mono">debugger</span> permission, which Chrome grants at install or not
+        at all. PerfLens attaches when you start such a run and detaches when it ends. If it cannot
+        attach, it measures nothing rather than labelling a full-speed reading as slow.</p>
 
       <h2>Real-user field data (optional, off by default)</h2>
       <p>Everything above measures <em>your</em> session. The Chrome UX Report measures the 75th

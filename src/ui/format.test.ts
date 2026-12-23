@@ -85,7 +85,7 @@ describe('gain', () => {
       estimatedGain: { kind: 'time-ms', value: 1200 },
       rank: 2,
     } as unknown as Finding;
-    expect(gain(finding)).toBe('~1.2s');
+    expect(gain(finding)).toBe('up to ~1.2s');
   });
 
   it('formats score-points estimated gains', () => {

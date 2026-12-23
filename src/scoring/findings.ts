@@ -1,5 +1,6 @@
 import type { Finding, ResourceAnalysis, ResourceIssue, ResourceIssueKind } from '../shared/types';
 import { METRIC_THRESHOLDS } from '../shared/thresholds';
+import { estimateGainMs } from './estimate';
 import { metricScore } from './score';
 
 /**
@@ -15,9 +16,13 @@ export interface FindingsInput {
   readonly tbt: number | null; // ms
   readonly fcp: number | null; // s
   readonly resources: ResourceAnalysis;
+  /** `load` event, ms. Caps the gain of findings that hold up the whole page. */
+  readonly loadMs?: number | null;
+  readonly cpuSlowed?: boolean;
 }
 
 const EFFORT_WEIGHT = { low: 1, medium: 2, high: 3 } as const;
+const MS_PER_IMPACT_POINT = 20;
 
 const ISSUE_META: Record<
   ResourceIssueKind,
@@ -69,12 +74,18 @@ export function deriveFindings(input: FindingsInput): {
   findings: Finding[];
   rootCause: string | null;
 } {
-  const findings: Finding[] = [...resourceFindings(input.resources), ...metricFindings(input)];
+  const findings: Finding[] = [...resourceFindings(input), ...metricFindings(input)];
   findings.sort((a, b) => b.rank - a.rank);
   return { findings, rootCause: rootCause(findings) };
 }
 
-function resourceFindings(analysis: ResourceAnalysis): Finding[] {
+function resourceFindings(input: FindingsInput): Finding[] {
+  const analysis = input.resources;
+  const milestones = {
+    fcp: input.fcp === null ? null : input.fcp * 1000,
+    lcp: input.lcp === null ? null : input.lcp * 1000,
+    load: input.loadMs ?? null,
+  };
   const groups = new Map<ResourceIssueKind, ResourceIssue[]>();
   for (const issue of analysis.issues) {
     const list = groups.get(issue.kind) ?? [];
@@ -86,15 +97,15 @@ function resourceFindings(analysis: ResourceAnalysis): Finding[] {
   for (const [kind, list] of groups) {
     const meta = ISSUE_META[kind];
     const resources = unique(list.flatMap((i) => i.resources)).slice(0, 10);
-    const timeMs = list.reduce((s, i) => s + i.timeCostMs, 0);
+    const timeMs = estimateGainMs(kind, list, milestones);
     const severity = worstSeverity(list.map((i) => i.severity));
     const effort = easiestEffort(list.map((i) => i.effort));
-    const impact = timeMs / 20; // ~20ms ≈ 1 impact point
+    const impact = timeMs / MS_PER_IMPACT_POINT;
     out.push({
       id: kind,
       title: meta.title(resources.length),
       severity,
-      estimatedGain: { kind: 'time-ms', value: Math.round(timeMs) },
+      estimatedGain: { kind: 'time-ms', value: timeMs },
       effort,
       why: meta.why,
       affectedResources: resources,
@@ -125,9 +136,7 @@ function metricFindings(input: FindingsInput): Finding[] {
       'https://web.dev/articles/optimize-inp'));
   }
   if (input.tbt !== null && input.tbt > METRIC_THRESHOLDS.TBT.good) {
-    out.push(metricFinding('TBT', input.tbt, 'medium', 'Break up long JavaScript tasks',
-      'Blocking tasks over 50ms delay interactivity during load.',
-      'https://web.dev/articles/tbt'));
+    out.push(tbtFinding(input.tbt, input));
   }
   if (input.lcp !== null && input.lcp > METRIC_THRESHOLDS.LCP.good && !hasImageIssue) {
     out.push(metricFinding('LCP', input.lcp, 'high', 'Speed up the largest paint',
@@ -137,6 +146,23 @@ function metricFindings(input: FindingsInput): Finding[] {
   return out;
 }
 
+/**
+ * With an INP on the page TBT is not scored, so promising points for fixing it would
+ * be wrong. The blocking time itself is still worth recovering.
+ */
+function tbtFinding(tbt: number, input: FindingsInput): Finding {
+  const finding = metricFinding('TBT', tbt, 'medium', 'Break up long JavaScript tasks',
+    'Blocking tasks over 50ms delay interactivity during load.',
+    'https://web.dev/articles/tbt', input.cpuSlowed);
+  if (input.inp === null) return finding;
+  const excess = Math.round(tbt - METRIC_THRESHOLDS.TBT.good);
+  return {
+    ...finding,
+    estimatedGain: { kind: 'time-ms', value: excess },
+    rank: excess / MS_PER_IMPACT_POINT / EFFORT_WEIGHT[finding.effort],
+  };
+}
+
 function metricFinding(
   id: 'LCP' | 'INP' | 'CLS' | 'TBT',
   value: number,
@@ -144,9 +170,10 @@ function metricFinding(
   title: string,
   why: string,
   docs: string,
+  cpuSlowed = false,
 ): Finding {
   const t = METRIC_THRESHOLDS[id];
-  const points = (100 - metricScore(id, value)) * t.weight;
+  const points = (100 - metricScore(id, value, { cpuSlowed })) * t.weight;
   const impact = points * 3;
   return {
     id: `metric-${id}`,
@@ -166,7 +193,7 @@ function rootCause(findings: readonly Finding[]): string | null {
   const top = findings[0]!;
   const gain =
     top.estimatedGain.kind === 'time-ms'
-      ? `~${formatMs(top.estimatedGain.value)} faster`
+      ? `up to ~${formatMs(top.estimatedGain.value)} faster`
       : `~${top.estimatedGain.value} points`;
   const rest = findings.length > 1 ? ' A few smaller items follow.' : ' Everything else is within budget.';
   return `The biggest lever is to ${lowerFirst(top.title)} (${gain}, estimate).${rest}`;

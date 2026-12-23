@@ -67,6 +67,27 @@ describe('canCompare (R-H2)', () => {
   });
 });
 
+describe('canCompare refuses unlike conditions', () => {
+  const base = mk({}, 'warm');
+  const context = (over: Partial<PerfRun['context']>): PerfRun =>
+    ({ ...base, context: { ...base.context, ...over } });
+
+  it('refuses network-loaded against cache-loaded, but not an unknown state', () => {
+    expect(canCompare(context({ cache: 'cold' }), context({ cache: 'warm' })).ok).toBe(false);
+    expect(canCompare(context({ cache: 'unknown' }), context({ cache: 'warm' })).ok).toBe(true);
+  });
+
+  it('refuses different hardware unless both runs slowed the CPU', () => {
+    expect(canCompare(base, context({ deviceCores: 4 })).reason).toContain('hardware');
+    expect(canCompare(
+      context({ throttle: 'slow-4g-4x' }), context({ throttle: 'slow-4g-4x', deviceCores: 4 }),
+    ).ok).toBe(true);
+    expect(canCompare(
+      context({ throttle: '3g-1x' }), context({ throttle: '3g-1x', deviceCores: 4 }),
+    ).reason).toContain('hardware');
+  });
+});
+
 describe('pushCapped', () => {
   it('keeps only the most recent MAX_RUNS_PER_URL', () => {
     let list: PerfRun[] = [];

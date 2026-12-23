@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Request, Response } from '../shared/messages';
 import { env, snapshot } from '../test/fixtures';
 
+const PAGE = { id: 'perflens', url: 'chrome-extension://perflens/src/popup/index.html' };
+
 describe('Background Service Worker', () => {
   let messageListener:
     | ((
@@ -65,7 +67,16 @@ describe('Background Service Worker', () => {
           addListener: vi.fn(),
         },
       },
+      permissions: {
+        onAdded: { addListener: vi.fn() },
+        onRemoved: { addListener: vi.fn() },
+      },
+      scripting: { executeScript: vi.fn(() => Promise.resolve([])) },
       runtime: {
+        id: 'perflens',
+        getURL: (path: string) => `chrome-extension://perflens/${path}`,
+        onInstalled: { addListener: vi.fn() },
+        onStartup: { addListener: vi.fn() },
         onMessage: {
           addListener: vi.fn((fn) => {
             messageListener = fn;
@@ -87,7 +98,7 @@ describe('Background Service Worker', () => {
     const responsePromise = new Promise<Response>((resolve) => {
       const handled = messageListener!(
         { type: 'PERFLENS_CLEAR', origin: 'https://example.com' },
-        {},
+        PAGE,
         resolve,
       );
       expect(handled).toBe(true);
@@ -109,7 +120,7 @@ describe('Background Service Worker', () => {
     const responsePromise = new Promise<Response>((resolve) => {
       messageListener!(
         { type: 'PERFLENS_CLEAR', origin: 'https://example.com' },
-        {},
+        PAGE,
         resolve,
       );
     });
@@ -123,7 +134,7 @@ describe('Background Service Worker', () => {
 
   it('handles PERFLENS_COLD_RUN by setting the session flag and reloading with bypassCache', async () => {
     const responsePromise = new Promise<Response>((resolve) => {
-      const handled = messageListener!({ type: 'PERFLENS_COLD_RUN', tabId: 42 }, {}, resolve);
+      const handled = messageListener!({ type: 'PERFLENS_COLD_RUN', tabId: 42 }, PAGE, resolve);
       expect(handled).toBe(true);
     });
 
@@ -140,7 +151,7 @@ describe('Background Service Worker', () => {
     // Regression guard: a Cold Run is a cache-bypassing reload and nothing more.
     // Clearing site data is only ever the explicit, confirmed Clear action.
     await new Promise<Response>((resolve) => {
-      messageListener!({ type: 'PERFLENS_COLD_RUN', tabId: 42 }, {}, resolve);
+      messageListener!({ type: 'PERFLENS_COLD_RUN', tabId: 42 }, PAGE, resolve);
     });
 
     expect(chrome.browsingData.remove).not.toHaveBeenCalled();
@@ -152,7 +163,7 @@ describe('Background Service Worker', () => {
     const responsePromise = new Promise<Response>((resolve) => {
       const handled = messageListener!(
         { type: 'PERFLENS_COLD_STATE', tabId: 42 },
-        {},
+        PAGE,
         resolve,
       );
       expect(handled).toBe(true);
@@ -187,9 +198,7 @@ describe('Background Service Worker', () => {
 
       const runKeys = Object.keys(localStore).filter((k) => k.startsWith('perflens:runs:'));
       expect(runKeys).toHaveLength(1);
-      expect(sessionStore['perflens:cold:42']).toEqual({
-        armed: false, captured: true, throttle: 'none',
-      });
+      expect(sessionStore['perflens:cold:42']).toMatchObject({ armed: false, captured: true });
     });
 
     it('does not claim a capture the history policy rejected', async () => {
@@ -210,16 +219,43 @@ describe('Background Service Worker', () => {
       await landColdReload();
 
       expect(Object.keys(localStore).filter((k) => k.startsWith('perflens:runs:'))).toHaveLength(0);
-      expect(sessionStore['perflens:cold:42']).toEqual({
-        armed: false, captured: false, throttle: 'none',
-      });
+      expect(sessionStore['perflens:cold:42']).toMatchObject({ armed: false, captured: false });
+    });
+  });
+
+  it('ignores privileged requests from a content script', () => {
+    // A content script shares its process with the page, so it is not trusted to clear
+    // data or reload tabs.
+    const handled = messageListener!(
+      { type: 'PERFLENS_CLEAR', origin: 'https://example.com' },
+      { id: 'perflens', url: 'https://example.com/' },
+      () => {},
+    );
+    expect(handled).toBe(false);
+    expect(chrome.browsingData.remove).not.toHaveBeenCalled();
+  });
+
+  it('starts the collector with the page during a cold reload', async () => {
+    sessionStore['perflens:cold:42'] = { armed: true, captured: false };
+    updatedListener!(42, { status: 'loading' });
+    await vi.waitFor(() => expect(chrome.scripting.executeScript).toHaveBeenCalledTimes(2));
+    // The flag survives: this load is the cold run, not a navigation away from it.
+    expect(sessionStore['perflens:cold:42']).toBeDefined();
+  });
+
+  it('explains that coverage needs the debugger when the build does not have it', async () => {
+    const res = await new Promise<Response>((resolve) => {
+      messageListener!({ type: 'PERFLENS_COVERAGE', tabId: 42 }, PAGE, resolve);
+    });
+    expect(res).toEqual({
+      type: 'PERFLENS_COVERAGE_RESULT', summary: null, reason: 'no-permission',
     });
   });
 
   it('returns false for unhandled message types', () => {
     const handled = messageListener!(
       { type: 'UNKNOWN_TYPE' } as unknown as Request,
-      {},
+      PAGE,
       () => {},
     );
     expect(handled).toBe(false);

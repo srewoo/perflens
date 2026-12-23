@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { applyThrottling, clearThrottling, THROTTLE_PROFILES } from './throttle';
+import { applyThrottling, clearThrottling } from './throttle';
 
 interface Sent {
   readonly command: string;
@@ -33,26 +33,6 @@ const paramsFor = (command: string): Record<string, unknown> | undefined =>
 
 beforeEach(() => installDebugger());
 
-describe('THROTTLE_PROFILES', () => {
-  it('has no settings for the un-throttled profile', () => {
-    expect(THROTTLE_PROFILES.none).toBeNull();
-  });
-
-  it("uses Lighthouse's Slow 4G numbers so the two tools simulate the same device", () => {
-    const p = THROTTLE_PROFILES['slow-4g-4x'];
-    expect(p?.cpuRate).toBe(4);
-    expect(p?.latencyMs).toBe(150);
-    // 1.6 Mbps × 0.9, in bytes/sec.
-    expect(p?.downloadBps).toBe(Math.round((1.6 * 1024 * 1024) / 8 * 0.9));
-  });
-
-  it('slows the CPU less on the lighter profile', () => {
-    expect(THROTTLE_PROFILES['fast-4g-2x']?.cpuRate).toBeLessThan(
-      THROTTLE_PROFILES['slow-4g-4x']?.cpuRate as number,
-    );
-  });
-});
-
 describe('applyThrottling', () => {
   it('does nothing at all for the un-throttled profile', async () => {
     // No attach, so no debugger banner and no permission needed on the common path.
@@ -68,8 +48,16 @@ describe('applyThrottling', () => {
     expect(paramsFor('Emulation.setCPUThrottlingRate')).toEqual({ rate: 4 });
     expect(paramsFor('Network.emulateNetworkConditions')).toMatchObject({
       offline: false,
-      latency: 150,
+      latency: 562.5,
     });
+  });
+
+  it('leaves alone whichever half was not slowed', async () => {
+    await applyThrottling(1, 'full-6x');
+    expect(commands()).toEqual(['Emulation.setCPUThrottlingRate']);
+    installDebugger();
+    await applyThrottling(1, '3g-1x');
+    expect(commands()).toEqual(['Network.enable', 'Network.emulateNetworkConditions']);
   });
 
   it('enables the Network domain before emulating it', async () => {

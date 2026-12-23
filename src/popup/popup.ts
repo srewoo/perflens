@@ -1,4 +1,5 @@
 import '../ui/theme.css';
+import { isRestricted } from '../shared/restricted';
 import { mountSurface } from '../ui/surface';
 import { initTheme } from '../ui/theme';
 
@@ -20,16 +21,6 @@ const paramUrl = params.get('url');
 if (standalone) {
   document.body.classList.add('standalone');
   document.documentElement.classList.add('standalone');
-}
-
-function isRestricted(url: string | undefined): boolean {
-  if (!url) return true;
-  return (
-    url.startsWith('chrome://') || url.startsWith('edge://') || url.startsWith('about:') ||
-    url.startsWith('chrome-extension://') || url.startsWith('view-source:') ||
-    url.startsWith('https://chromewebstore.google.com') ||
-    url.startsWith('https://chrome.google.com/webstore')
-  );
 }
 
 void initTheme();

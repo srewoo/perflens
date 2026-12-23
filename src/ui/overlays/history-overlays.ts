@@ -1,29 +1,44 @@
 import type { MetricId, PerfRun } from '../../shared/types';
-import { canCompare, regressed, MAX_RUNS_PER_URL } from '../../history/policy';
+import { canCompare, describeRunType, regressed, MAX_RUNS_PER_URL } from '../../history/policy';
+import type { LabelSummary } from '../../history/by-label';
 import { aggregate, cohortFor } from '../../history/aggregate';
 import { DISPLAY_ORDER } from '../../shared/thresholds';
+import { describeThrottle } from '../../shared/throttle';
 import { esc, bytes } from '../format';
+import { importControl, labelTrend } from './share';
 import { shell } from './shell';
 
 /** History, the run-to-run comparison, and the aggregate summary (PRD F9). */
 
-export function historyView(
-  runs: readonly PerfRun[],
-  usageBytes: number,
-  selected?: string,
+export interface HistoryExtras {
+  /** Run staged for comparison. */
+  readonly selected?: string;
   /** Why the current run wasn't stored, when the policy turned it away. */
-  rejectReason?: string,
+  readonly rejectReason?: string;
+  /** Runs for this page that came from someone else's file. */
+  readonly team?: readonly PerfRun[];
+  readonly trend?: readonly LabelSummary[];
+  /** False in the popup, which closes when a file dialog opens. */
+  readonly canPickFiles?: boolean;
+  /** Outcome of the last import. */
+  readonly message?: { readonly ok: boolean; readonly text: string };
+}
+
+export function historyView(
+  runs: readonly PerfRun[], usageBytes: number, extras: HistoryExtras = {},
 ): string {
-  if (runs.length === 0) {
+  const { selected, rejectReason, team = [], trend = [] } = extras;
+  const sharing = importControl(extras.canPickFiles ?? false, extras.message);
+  if (runs.length === 0 && team.length === 0) {
     // "Take a Cold Run" is useless advice on a page whose runs can never be
     // stored, so say what is actually blocking the write when we know.
     const detail = rejectReason
       ? `<div class="sd">${esc(rejectReason)}</div>`
       : `<div class="sd">Run a Cold Run to capture a comparable baseline.</div>`;
     return shell('History', `<div class="state"><div class="st">No runs stored for this URL yet</div>
-      ${detail}</div>`);
+      ${detail}</div>${sharing}`);
   }
-  const staged = runs.find((r) => r.id === selected);
+  const staged = [...runs, ...team].find((r) => r.id === selected);
   const rows = runs.map((r, i) => historyRow(r, runs[i + 1], staged)).join('');
   const usage = `${bytes(usageBytes)} of 8 MB used`;
   const hint = staged
@@ -31,11 +46,21 @@ export function historyView(
     : `<p class="ov-note">Last ${Math.min(runs.length, MAX_RUNS_PER_URL)} run(s) for this URL. Pick two comparable runs to diff them side by side.</p>`;
   return shell('History · this URL', `
     ${summaryBlock(runs)}
+    ${labelTrend(trend)}
     ${hint}
     <div class="ov-list">${rows}</div>
+    ${teamBlock(team, staged)}
+    ${sharing}
     <div class="hist-foot"><span>${esc(usage)}</span>
       <button class="btn tiny ghost" data-action="clear-history">Delete this URL's history</button></div>
   `);
+}
+
+function teamBlock(team: readonly PerfRun[], staged: PerfRun | undefined): string {
+  if (team.length === 0) return '';
+  return `<h3 class="set-k">Shared with you</h3>
+    <div class="ov-list">${team.map((r) => historyRow(r, undefined, staged)).join('')}</div>
+    <button class="btn tiny ghost" data-action="team-clear">Remove shared runs for this page</button>`;
 }
 
 /**
@@ -123,7 +148,10 @@ function historyRow(r: PerfRun, prev: PerfRun | undefined, staged: PerfRun | und
     : `<button class="tag act" data-action="compare-pick" data-run="${esc(r.id)}">compare…</button>`;
   return `<div class="hist-row">
     <span class="hm">${new Date(r.timestamp).toLocaleString()}</span>
-    <span class="tag">${r.runType}</span>${r.provisional ? '<span class="tag">provisional</span>' : ''}
+    ${r.importedFrom ? `<span class="tag">${esc(r.importedFrom)}</span>` : ''}
+    <span class="tag">${describeRunType(r.runType)}</span>${
+      r.context.throttle === 'none' ? '' : `<span class="tag">${esc(describeThrottle(r.context.throttle))}</span>`}${
+      r.label ? `<span class="tag">${esc(r.label)}</span>` : ''}${r.provisional ? '<span class="tag">provisional</span>' : ''}
     <span class="hval" style="color:${r.grade === 'good' ? 'var(--good)' : r.grade === 'average' ? 'var(--warn)' : 'var(--poor)'}">${r.score}</span>
     ${delta !== null ? `<span class="hd ${delta >= 0 ? 'g-good' : 'g-poor'}">${delta >= 0 ? '▲' : '▼'}${Math.abs(delta)}</span>` : '<span class="hd" style="color:var(--tx-lo)">—</span>'}
     ${reg ? '<span class="tag g-poor">regression</span>' : ''}
@@ -153,7 +181,7 @@ export function compareView(a: PerfRun, b: PerfRun): string {
   ).join('');
 
   return shell('Compare runs', `
-    <p class="ov-note">Both runs are <b>${older.runType}</b> ${older.navType} navigations${
+    <p class="ov-note">Both are <b>${describeRunType(older.runType)}</b> readings of a ${older.navType === 'soft' ? 'route change' : 'full page load'}${
       older.provisional ? ' (provisional)' : ''
     }, so the numbers are like-for-like.</p>
     <div class="cmp-head">

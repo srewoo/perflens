@@ -1,4 +1,4 @@
-import type { CategoryScore, MetricSample, PerfRun } from '../../shared/types';
+import type { CategoryChecks, CategoryScore, MetricSample, PerfRun } from '../../shared/types';
 import { DISPLAY_ORDER } from '../../shared/thresholds';
 import { GRADE_COLOR, esc } from '../format';
 
@@ -28,7 +28,7 @@ export function scoreBlock(run: PerfRun, delta?: number): string {
     : '';
   const deltaChip =
     delta !== undefined && delta !== 0 && !run.provisional
-      ? `<span class="delta ${delta > 0 ? 'g-good' : 'g-poor'}">${delta > 0 ? '▲' : '▼'} ${Math.abs(delta)} vs last ${run.runType} run</span>`
+      ? `<span class="delta ${delta > 0 ? 'g-good' : 'g-poor'}">${delta > 0 ? '▲' : '▼'} ${Math.abs(delta)} vs last ${run.runType === 'cold' ? 'Cold Run' : 'reading'}</span>`
       : '';
   return `<div class="scorewrap">
     <div class="gauge" style="${gaugeStyle}" role="img" aria-label="PerfLens score ${run.score} of 100${loading ? ', page still loading' : ''}">
@@ -48,7 +48,7 @@ export function scoreBlock(run: PerfRun, delta?: number): string {
  * categories are buttons: their score is only meaningful with the checks behind
  * it, so the evidence is always one click away (R-U4).
  */
-export function categoryStrip(cats: readonly CategoryScore[]): string {
+export function categoryStrip(cats: readonly CategoryScore[], checks: CategoryChecks): string {
   const names: Record<string, string> = {
     performance: 'Performance', accessibility: 'Accessibility',
     'best-practices': 'Best Practices', seo: 'SEO',
@@ -56,7 +56,7 @@ export function categoryStrip(cats: readonly CategoryScore[]): string {
   const cells = cats.map((c) => {
     const val = c.score === null ? '—' : String(c.score);
     const color = c.score === null ? 'var(--tx-lo)' : GRADE_COLOR[c.grade ?? 'poor'];
-    const note = confLabel(c);
+    const note = confLabel(c, checks);
     const inner = `<div class="cv" style="color:${color}">${val}</div>
       <div class="cn">${names[c.category]}</div><div class="cc">${esc(note)}</div>`;
     const checkable = c.category === 'best-practices' || c.category === 'seo';
@@ -68,10 +68,13 @@ export function categoryStrip(cats: readonly CategoryScore[]): string {
   return `<div class="cats">${cells.join('')}</div>`;
 }
 
-function confLabel(c: CategoryScore): string {
+function confLabel(c: CategoryScore, checks: CategoryChecks): string {
   if (c.category === 'accessibility' && c.score === null) return 'Scan to see';
-  if (c.category === 'seo') return 'Basic · 4 checks';
-  if (c.category === 'best-practices') return '12 checks ›';
+  if (c.category === 'seo' || c.category === 'best-practices') {
+    const known = checks[c.category].filter((check) => check.status !== 'unknown').length;
+    return `${known} checks ›`;
+  }
+  if (c.score === null) return 'Not scored';
   return c.confidence === 'high' ? 'High conf.' : c.confidence === 'medium' ? 'Med conf.' : 'Low conf.';
 }
 
