@@ -3,6 +3,10 @@ import '../src/panel/panel.css';
 import { renderRun } from '../src/ui/render';
 import { renderPanel, type PanelTab } from '../src/ui/panel-view';
 import { buildRun } from '../src/scoring/build-run';
+import { evaluateBudget, SUGGESTED_BUDGET } from '../src/budgets/budget';
+import { budgetStrip } from '../src/ui/budget-view';
+import { coldRunSetup } from '../src/ui/overlays';
+import { NO_FILTER } from '../src/ui/panel/waterfall';
 import { DEMO_SNAPSHOT, DEMO_HEADERS } from './demo-run';
 
 /**
@@ -31,6 +35,8 @@ const panel = (activeTab: PanelTab): string =>
     history: [],
     activeTab,
     showExport: true,
+    filter: NO_FILTER,
+    budget: budgetStrip(evaluateBudget(SUGGESTED_BUDGET, run)),
   });
 
 interface Shot {
@@ -46,15 +52,11 @@ const chrome = (addr: string, inner: string, cls: string): string => `
     <div class="surface ${cls} fade">${inner}</div>
   </div>`;
 
-const caption = (title: string, body: string, kbd?: string): string => `
+const caption = (title: string, body: string): string => `
   <div class="caption">
     <h1>${title}</h1>
     <p>${body}</p>
-    ${kbd ?? ''}
   </div>`;
-
-const kbd = (label: string, keys: string): string =>
-  `<span class="kbd">${label} <b>${keys}</b></span>`;
 
 const popupHtml = renderRun(run, { showExport: true });
 
@@ -69,15 +71,14 @@ const SHOTS: Readonly<Record<string, Shot>> = {
       ${chrome('northwind.example/pricing', popupHtml, 'popup')}
     </div>`,
   },
-  devtools: {
+  conditions: {
     w: 1280, h: 800,
     html: `<div class="stage">
       ${caption(
-        'Popup for the verdict, DevTools for the detail',
-        'Response headers are only exposed to a DevTools extension, so the panel is where compression, Cache-Control, and redirect chains live. Everything else is in the report window too.',
-        kbd('Open DevTools with', '⌥ ⌘ I'),
+        'Try it as a slow phone, on a slow network, or with none',
+        'A Cold Run reloads the page like a first visit. Pick a machine speed and a network separately, or check whether the page still opens offline.',
       )}
-      ${chrome('northwind.example/pricing', popupHtml, 'popup')}
+      ${chrome('northwind.example/pricing', coldRunSetup({ current: 'slow-4g-4x', label: 'Before image fix' }), 'popup')}
     </div>`,
   },
   panel: {
@@ -92,10 +93,10 @@ const SHOTS: Readonly<Record<string, Shot>> = {
       ${chrome('DevTools → PerfLens — Findings', panel('findings'), 'panel')}
     </div>`,
   },
-  resources: {
+  waterfall: {
     w: 1280, h: 800,
     html: `<div class="stage centred">
-      ${chrome('DevTools → PerfLens — Resources', panel('resources'), 'panel')}
+      ${chrome('DevTools → PerfLens — Waterfall', panel('waterfall'), 'panel')}
     </div>`,
   },
 };

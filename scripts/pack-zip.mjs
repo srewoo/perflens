@@ -37,6 +37,13 @@ if (!files.some((f) => relative(DIST, f) === 'manifest.json')) {
   process.exit(1);
 }
 
+// The dev server writes its own build here, which loads code from localhost.
+const isDevBuild = files.some((f) => /\.(html|js|json)$/.test(f) && /https?:\/\/localhost:\d+/.test(readFileSync(f, 'utf8')));
+if (isDevBuild) {
+  console.error('pack-zip: dist/ holds a development build — run `npm run build` first.');
+  process.exit(1);
+}
+
 const entries = files
   // Zip paths are always forward-slashed, regardless of the host platform.
   .map((abs) => ({ name: relative(DIST, abs).split(sep).join('/'), data: readFileSync(abs) }))

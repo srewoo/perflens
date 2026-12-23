@@ -19,10 +19,10 @@ const BASE = `http://localhost:${PORT}`;
 /** Every asset, with the element that defines its exact pixel box. */
 const TARGETS = [
   { url: '/dev/shots.html?shot=popup', sel: '#frame', out: 'screenshots/01-popup.png', w: 1280, h: 800 },
-  { url: '/dev/shots.html?shot=devtools', sel: '#frame', out: 'screenshots/02-devtools-hint.png', w: 1280, h: 800 },
+  { url: '/dev/shots.html?shot=conditions', sel: '#frame', out: 'screenshots/02-conditions.png', w: 1280, h: 800 },
   { url: '/dev/shots.html?shot=panel', sel: '#frame', out: 'screenshots/03-devtools-panel.png', w: 1280, h: 800 },
   { url: '/dev/shots.html?shot=findings', sel: '#frame', out: 'screenshots/04-findings.png', w: 1280, h: 800 },
-  { url: '/dev/shots.html?shot=resources', sel: '#frame', out: 'screenshots/05-resources.png', w: 1280, h: 800 },
+  { url: '/dev/shots.html?shot=waterfall', sel: '#frame', out: 'screenshots/05-waterfall.png', w: 1280, h: 800 },
   { url: '/dev/promo.html?tile=small', sel: '#tile', out: 'promo/small-tile-440x280.png', w: 440, h: 280 },
   { url: '/dev/promo.html?tile=marquee', sel: '#tile', out: 'promo/marquee-1400x560.png', w: 1400, h: 560 },
 ];
@@ -43,6 +43,8 @@ try {
 async function startServer() {
   const proc = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
     cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+    // The dev server writes a build of its own, which must not replace the real one.
+    env: { ...process.env, PERFLENS_OUT_DIR: '.vite/shots-dist' },
   });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {

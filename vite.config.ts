@@ -5,7 +5,8 @@ import manifest from './manifest.config';
 export default defineConfig({
   plugins: [crx({ manifest })],
   build: {
-    outDir: 'dist',
+    // The store screenshots run a dev server, which would otherwise replace the real build.
+    outDir: process.env.PERFLENS_OUT_DIR ?? 'dist',
     target: 'es2022',
     // NFR-6: packed extension ≤ 2MB. Keep chunks legible for review.
     chunkSizeWarningLimit: 700,

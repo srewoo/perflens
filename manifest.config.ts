@@ -25,7 +25,7 @@ export default defineManifest({
   manifest_version: 3,
   name: 'PerfLens',
   version: pkg.version,
-  description: 'Real-session performance observer. Reads page timing locally.',
+  description: 'See how fast the page you are on is, what slows it down, and how it does on a slow phone, slow network or no network.',
   minimum_chrome_version: '125',
 
   action: {

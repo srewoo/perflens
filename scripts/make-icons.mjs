@@ -1,6 +1,6 @@
 // Generates PerfLens brass "lens" icons as real PNGs — no dependencies.
 // Draws a brass magnifier ring + handle on transparent, with a faint green tick.
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { encodePng } from './lib/png.mjs';
 
 const OUT = new URL('../public/icons/', import.meta.url);
@@ -57,7 +57,11 @@ function segDist(px, py, ax, ay, bx, by) {
 }
 
 for (const size of [16, 32, 48, 128]) {
+  const file = new URL(`icon-${size}.png`, OUT);
+  // Compression differs between Node versions, so redrawing them on every build changes
+  // the committed files without changing the picture. Delete one to redraw it.
+  if (existsSync(file)) continue;
   const png = encodePng(size, size, px(size));
-  writeFileSync(new URL(`icon-${size}.png`, OUT), png);
+  writeFileSync(file, png);
   console.log(`icon-${size}.png (${png.length} bytes)`);
 }

@@ -64,7 +64,7 @@ if (hasRealScreenshots()) {
   }
 }
 
-// --- docs: only written once, so hand-edited copy survives regeneration ---
+// --- docs: generated here, so they are rewritten to match this script ---
 const docs = {
   'screenshots/README.md': `# Screenshots
 
@@ -159,11 +159,6 @@ Two generators feed this folder, and the captured assets always win:
 };
 
 for (const [relPath, body] of Object.entries(docs)) {
-  const abs = join(STORE, relPath);
-  if (existsSync(abs)) {
-    console.log(`store/${relPath} (kept — already exists)`);
-    continue;
-  }
   write(relPath, Buffer.from(body, 'utf8'));
 }
 

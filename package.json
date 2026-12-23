@@ -1,7 +1,7 @@
 {
   "name": "perflens",
   "version": "3.0.0",
-  "description": "PerfLens — a real-session performance observer for Chrome (MV3). Popup + DevTools panel.",
+  "description": "PerfLens — a Chrome extension that measures the page you are on, in your own session.",
   "type": "module",
   "private": true,
   "scripts": {
